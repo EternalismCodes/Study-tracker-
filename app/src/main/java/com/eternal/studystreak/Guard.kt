@@ -1,0 +1,63 @@
+package com.eternal.studystreak
+
+import java.time.LocalDate
+
+sealed class GuardAction {
+    object None : GuardAction()
+    data class Budget(val leftSec: Int, val label: String) : GuardAction()
+    data class Block(val reason: String) : GuardAction()
+}
+
+/**
+ * Distraction guard: gives non-study YouTube and non-study web pages a daily time budget.
+ * Once it is used up, non-study content is blocked and only study content keeps working.
+ * Needs the Accessibility Service (advanced mode) to see the screen and to show the overlay.
+ */
+object Guard {
+    fun enabled(p: Prefs): Boolean = p.advanced && (p.guardYt || p.guardWeb)
+
+    /**
+     * @param shorts the YouTube Shorts player is on screen
+     * @param page (title, text) of the page on screen for browsers and the Google app
+     */
+    suspend fun evaluate(pkg: String, shorts: Boolean, page: Pair<String, String>?): GuardAction {
+        val p = Store.prefs
+        if (!enabled(p) || System.currentTimeMillis() < p.guardPausedUntil) return GuardAction.None
+        val day = LocalDate.now().toString()
+
+        if (pkg in Known.youtube && p.guardYt) {
+            var nonStudy = false
+            if (shorts) {
+                nonStudy = true
+            } else {
+                val m = MediaState.playingVideo()
+                if (m != null) {
+                    val r = Classifier.classify("${m.title} ${m.artist}", channel = m.artist)
+                    if (!counts(r, p)) nonStudy = true
+                }
+            }
+            if (!nonStudy) return GuardAction.None
+            if (shorts && p.blockShorts) return GuardAction.Block("YouTube Shorts are blocked.")
+            val limit = p.ytLimitMin * 60
+            val used = Store.db.usage(day, "yt")
+            return if (used >= limit) {
+                GuardAction.Block("You used your ${p.ytLimitMin} min of non-study YouTube today.")
+            } else {
+                GuardAction.Budget(limit - used, "YouTube")
+            }
+        }
+
+        if (pkg in Known.webApps && p.guardWeb && page != null) {
+            val r = Classifier.classify(page.first + " " + page.second)
+            if (r.verdict != Verdict.NOT_STUDY) return GuardAction.None
+            val limit = p.webLimitMin * 60
+            val used = Store.db.usage(day, "web")
+            return if (used >= limit) {
+                GuardAction.Block("You used your ${p.webLimitMin} min of non-study browsing today.")
+            } else {
+                GuardAction.Budget(limit - used, "Web")
+            }
+        }
+        return GuardAction.None
+    }
+}

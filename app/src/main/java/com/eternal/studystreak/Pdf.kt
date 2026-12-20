@@ -1,0 +1,215 @@
+package com.eternal.studystreak
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.devanagari.DevanagariTextRecognizerOptions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
+
+data class PdfReport(val name: String, val result: Result, val snippet: String, val pages: Int)
+
+/**
+ * Reads the first pages of a PDF by rendering them and running on-device OCR. That works for
+ * digital and scanned PDFs alike, and reads Hindi (Devanagari) as well as English. The file name plus
+ * the text read is classified, and the verdict is remembered by file name so that a PDF opened later in
+ * any reader can be recognised from its title.
+ */
+object PdfIndex {
+    val status = MutableStateFlow("")
+
+    private val recognizer by lazy {
+        TextRecognition.getClient(DevanagariTextRecognizerOptions.Builder().build())
+    }
+    private val inflight = ConcurrentHashMap.newKeySet<String>()
+    private val scanning = AtomicBoolean(false)
+    private var listing: List<Pair<String, Uri>> = emptyList()
+    private var listedAt = 0L
+
+    private val extRegex = Regex("\\.pdf$", RegexOption.IGNORE_CASE)
+
+    fun key(name: String): String = Classifier.norm(name.trim().replace(extRegex, ""))
+
+    private suspend fun ocr(b: Bitmap): String = suspendCancellableCoroutine { c ->
+        recognizer.process(InputImage.fromBitmap(b, 0))
+            .addOnSuccessListener { c.resume(it.text) }
+            .addOnFailureListener { c.resume("") }
+    }
+
+    /** OCR of up to [maxPages] pages. Returns (text, number of pages read). */
+    suspend fun readText(ctx: Context, uri: Uri, maxPages: Int = 3): Pair<String, Int> =
+        withContext(Dispatchers.Default) {
+            val sb = StringBuilder()
+            var read = 0
+            try {
+                val pfd = ctx.contentResolver.openFileDescriptor(uri, "r")
+                if (pfd != null) {
+                    val renderer = PdfRenderer(pfd)
+                    try {
+                        val n = minOf(renderer.pageCount, maxPages)
+                        for (i in 0 until n) {
+                            val page = renderer.openPage(i)
+                            try {
+                                val w = 1400
+                                val h = (w.toFloat() * page.height / page.width).toInt().coerceIn(400, 2400)
+                                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                                bmp.eraseColor(Color.WHITE)
+                                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                sb.append(ocr(bmp)).append(' ')
+                                bmp.recycle()
+                                read++
+                            } finally {
+                                page.close()
+                            }
+                        }
+                    } finally {
+                        renderer.close()
+                        pfd.close()
+                    }
+                }
+            } catch (e: Exception) {
+                // password protected, corrupt or unreadable: whatever was read so far is used
+            }
+            sb.toString() to read
+        }
+
+    private fun store(name: String, r: Result) {
+        Store.db.pdfPut(key(name), name, r.verdict.name, "PDF content (OCR)")
+        Store.bump()
+    }
+
+    /** Analyses one file and remembers the result. */
+    suspend fun analyze(ctx: Context, uri: Uri, name: String): PdfReport {
+        val (text, pages) = readText(ctx, uri)
+        val r = Classifier.classify("$name $text", deep = true)
+        store(name, r)
+        return PdfReport(name, r, text.trim().replace(Regex("\\s+"), " ").take(200), pages)
+    }
+
+    /** For the "check one PDF" button. */
+    suspend fun checkUri(ctx: Context, uri: Uri): PdfReport {
+        var name = "document.pdf"
+        try {
+            ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) name = c.getString(0) ?: name
+            }
+        } catch (e: Exception) {
+            // keep the default name
+        }
+        return analyze(ctx, uri, name)
+    }
+
+    /** User corrected a PDF verdict. */
+    fun setVerdict(name: String, study: Boolean) {
+        Store.db.pdfPut(key(name), name, if (study) "STUDY" else "NOT_STUDY", "you")
+        Store.bump()
+    }
+
+    /**
+     * Verdict for the PDF title currently on screen, if that file was indexed. When the file is not
+     * indexed yet but a PDF folder is set, it is located and indexed in the background for next time.
+     */
+    fun lookup(ctx: Context, title: String): Result? {
+        val k = key(title)
+        if (k.isBlank()) return null
+        val hit = Store.db.pdfFind(k)
+        if (hit != null) {
+            val v = Verdict.valueOf(hit.first)
+            return Result(v, hit.second, if (v == Verdict.STUDY) 92 else if (v == Verdict.NOT_STUDY) 8 else 50)
+        }
+        if (Store.prefs.pdfFolder.isNotBlank()) indexInBackground(ctx.applicationContext, k)
+        return null
+    }
+
+    private fun folderFiles(ctx: Context): List<Pair<String, Uri>> {
+        val now = System.currentTimeMillis()
+        if (now - listedAt < 5 * 60_000L && listing.isNotEmpty()) return listing
+        val tree = Uri.parse(Store.prefs.pdfFolder)
+        val out = ArrayList<Pair<String, Uri>>()
+        fun walk(docId: String, depth: Int) {
+            if (depth > 4 || out.size > 3000) return
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
+            ctx.contentResolver.query(
+                children,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE
+                ),
+                null, null, null
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getString(0)
+                    val name = c.getString(1) ?: ""
+                    val mime = c.getString(2) ?: ""
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        walk(id, depth + 1)
+                    } else if (mime == "application/pdf" || name.endsWith(".pdf", ignoreCase = true)) {
+                        out.add(name to DocumentsContract.buildDocumentUriUsingTree(tree, id))
+                    }
+                }
+            }
+        }
+        try {
+            walk(DocumentsContract.getTreeDocumentId(tree), 0)
+        } catch (e: Exception) {
+            // folder permission lost or folder deleted
+        }
+        listing = out
+        listedAt = now
+        return out
+    }
+
+    private fun indexInBackground(ctx: Context, k: String) {
+        if (!inflight.add(k)) return
+        Store.scope.launch {
+            try {
+                val match = folderFiles(ctx).firstOrNull {
+                    val fk = key(it.first)
+                    fk == k || (fk.length >= 6 && k.contains(fk))
+                }
+                if (match != null) analyze(ctx, match.second, match.first)
+            } finally {
+                inflight.remove(k)
+            }
+        }
+    }
+
+    /** Indexes every PDF in the chosen folder that has not been read yet. */
+    fun scanFolder(ctx: Context) {
+        if (Store.prefs.pdfFolder.isBlank() || !scanning.compareAndSet(false, true)) return
+        val app = ctx.applicationContext
+        Store.scope.launch {
+            try {
+                status.value = "Looking for PDFs..."
+                listedAt = 0L
+                val files = folderFiles(app).filter { !Store.db.pdfHas(key(it.first)) }
+                if (files.isEmpty()) {
+                    status.value = "All PDFs in the folder are already checked."
+                } else {
+                    files.forEachIndexed { i, f ->
+                        status.value = "Reading ${i + 1} of ${files.size}: ${f.first.take(40)}"
+                        analyze(app, f.second, f.first)
+                    }
+                    status.value = "Done. Checked ${files.size} PDF${if (files.size == 1) "" else "s"}."
+                }
+            } catch (e: Exception) {
+                status.value = "Scan stopped: ${e.message ?: "unknown error"}"
+            } finally {
+                scanning.set(false)
+            }
+        }
+    }
+}

@@ -16,18 +16,27 @@ You can also open the folder in Android Studio and press Run.
 | Source | How it is detected |
 |---|---|
 | YouTube (also ReVanced, NewPipe) | Title and channel come from the media session, so it works with the screen off or the app in the background. The title is classified as study or not. |
-| Study apps | Any app you mark as a study app counts every minute in front. Installed apps like Duolingo, Anki, Khan Academy, Physics Wallah, Unacademy and Coursera are suggested with one tap. |
+| Study apps | Any app you mark as a study app counts every minute in front. Installed education apps (Physics Wallah, Unacademy, BYJU'S, Vedantu, Testbook, Adda247, Khan Academy, Duolingo, Anki, Coursera, Udemy and many more, plus anything whose name looks educational) are suggested with one tap. |
 | PDFs and book readers | Time in a PDF reader counts. With advanced mode the open file name and visible text are classified too, so a study PDF counts and a menu PDF does not. |
 | Web study | With advanced mode, browser page titles are classified. |
 
 ## How a title is classified
 
-1. **Your corrections** (tap an entry in Activity to fix it; the app remembers).
-2. **Weighted keywords** (oneshot, lecture, NCERT, JEE, NEET, chapter, revision... versus vlog, gameplay, prank, trailer... plus your own words, Hindi included).
-3. **On-device Naive Bayes** that learns from your corrections, for example channel names.
-4. **Optional cloud AI** (your own Anthropic API key) only for titles the first three could not decide.
+Every item gets a **study meter** from 0 (not study) to 100 (study):
 
-If nothing can decide, the title is "unsure" and counts as study or not according to a setting.
+1. **Your corrections and answers** always win.
+2. **Weighted keywords**: built-in lists (oneshot, lecture, NCERT, JEE, NEET, Physics Wallah, Unacademy...), packs for the subjects you pick in onboarding, and your own words.
+3. **On-device Naive Bayes** that learns from your corrections.
+4. **Web check** (free Wikipedia look-up of the channel) when the meter is undecided.
+5. **Optional AI**, any provider (Anthropic format or any OpenAI-compatible API such as OpenAI, OpenRouter, Groq, DeepSeek, Gemini, Z.ai, Kilo). Replies must follow a strict JSON schema and are verified; bad replies are discarded. Settings let you use AI never, rarely, balanced, often or always.
+
+If the verdict is still unsure (the AI is also unsure, or AI is off), **the app asks you**: a notification with Study / Not study buttons and a card on Home. Your answer is remembered and fixes the minutes already booked.
+
+PDFs are read with on-device OCR (English and Hindi, scanned or digital) from a folder you pick, and matched by title when you open them.
+
+## Insights
+
+The Insights tab shows, for today, 7 days or 30 days: total study time, breaks, longest and average focus stretch, your best hour and part of the day, how you study (YouTube / PDFs / apps / web), the subject you most likely study, and your top channels. A break is a pause of 1 minute before studying in the same way again, or 2 minutes when switching between ways of studying. All graphs print their exact numbers.
 
 ## Modes
 
@@ -38,9 +47,19 @@ If nothing can decide, the title is "unsure" and counts as study or not accordin
 
 Usage access, Notification access (to read media sessions), and optionally Accessibility and "Battery: unrestricted" so Android does not stop the tracker. A foreground service keeps tracking in the background.
 
-## Streaks
+## Streaks and goal
 
-Reach your daily goal (default 60 minutes, configurable) to keep your streak. Today only counts once the goal is met; until then the streak runs from yesterday. One study minute is one XP; every 300 XP is a new level.
+Each day has 24 hours to reach the daily goal:
+
+- Reach it **before 12:00**: the day counts and the streak grows.
+- Reach it **between 12:00 and midnight**: the day only **saves** the streak (it stays alive but gains no day).
+- Miss it: the streak ends.
+
+The goal can be raised at any time and lowered once per day. One study minute is one XP; every 300 XP is a new level.
+
+## Distraction guard (advanced mode)
+
+Give non-study YouTube and websites/Google a daily budget. When it is used up only study content works; Shorts can be blocked completely. A countdown pill shows on screen.
 
 ## Known limits
 

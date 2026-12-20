@@ -1,0 +1,249 @@
+package com.eternal.studystreak
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+data class AiVerdict(val verdict: Verdict, val confidence: Int, val category: String, val reason: String)
+
+/**
+ * Talks to any chat model (Anthropic, or any OpenAI-compatible endpoint) and forces a strict,
+ * machine-checkable answer. A reply is only used if it passes [verify].
+ */
+object Ai {
+    val STUDY_CATS = setOf("lecture", "exam_prep", "tutorial", "educational_other")
+    val OTHER_CATS = setOf("entertainment", "gaming", "music", "vlog", "news", "sports", "other")
+
+    private const val SYSTEM =
+        "You classify ONE item a student is looking at on a phone. " +
+            "Reply with ONLY a single JSON object. No prose, no markdown, no code fences. " +
+            "Schema: {\"echo\": <the first word of the item text, lowercase>, " +
+            "\"verdict\": \"STUDY\" or \"NOT_STUDY\" or \"UNSURE\", " +
+            "\"confidence\": <integer 0 to 100>, " +
+            "\"category\": one of lecture, exam_prep, tutorial, educational_other, entertainment, gaming, music, vlog, news, sports, other, " +
+            "\"reason\": <at most 12 words>}. " +
+            "STUDY means educational material meant for learning: lectures, exam preparation, textbooks, courses, tutorials. " +
+            "Everything else is NOT_STUDY. Use UNSURE if the text is not enough. " +
+            "STUDY must use a category from lecture, exam_prep, tutorial, educational_other. " +
+            "NOT_STUDY must use a category from entertainment, gaming, music, vlog, news, sports, other."
+
+    private fun cleanBase(b: String): String {
+        var s = b.trim().trimEnd('/')
+        for (suf in listOf("/chat/completions", "/v1/messages")) {
+            if (s.endsWith(suf)) s = s.removeSuffix(suf).trimEnd('/')
+        }
+        return s
+    }
+
+    private fun clean(s: String): String = s.replace('"', '\'').replace('\n', ' ').replace('\r', ' ').take(400)
+
+    private fun post(url: String, headers: Map<String, String>, body: String): Pair<Int, String> {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.requestMethod = "POST"
+        c.connectTimeout = 7000
+        c.readTimeout = 20000
+        c.doOutput = true
+        c.setRequestProperty("content-type", "application/json")
+        for ((k, v) in headers) c.setRequestProperty(k, v)
+        c.outputStream.use { it.write(body.toByteArray()) }
+        val code = c.responseCode
+        val stream = if (code in 200..299) c.inputStream else c.errorStream
+        val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
+        return code to text
+    }
+
+    /** Sends one user message; returns (model text or null, diagnostic). */
+    private fun ask(user: String): Pair<String?, String> {
+        val p = Store.prefs
+        try {
+            val openai = p.llmProvider == "openai"
+            val resp: Pair<Int, String> = if (openai) {
+                val body = JSONObject()
+                    .put("model", p.llmModel.trim())
+                    .put("max_tokens", 200)
+                    .put("temperature", 0)
+                    .put(
+                        "messages",
+                        JSONArray()
+                            .put(JSONObject().put("role", "system").put("content", SYSTEM))
+                            .put(JSONObject().put("role", "user").put("content", user))
+                    )
+                post(
+                    cleanBase(p.llmBase) + "/chat/completions",
+                    mapOf("Authorization" to "Bearer " + p.apiKey.trim()),
+                    body.toString()
+                )
+            } else {
+                val body = JSONObject()
+                    .put("model", p.llmModel.trim())
+                    .put("max_tokens", 200)
+                    .put("system", SYSTEM)
+                    .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", user)))
+                post(
+                    cleanBase(p.llmBase.ifBlank { "https://api.anthropic.com" }) + "/v1/messages",
+                    mapOf("x-api-key" to p.apiKey.trim(), "anthropic-version" to "2023-06-01"),
+                    body.toString()
+                )
+            }
+            if (resp.first !in 200..299) return Pair(null, "HTTP ${resp.first}: ${resp.second.take(140)}")
+            val j = JSONObject(resp.second)
+            val text = if (openai) {
+                j.getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "")
+            } else {
+                val arr = j.getJSONArray("content")
+                val sb = StringBuilder()
+                for (i in 0 until arr.length()) sb.append(arr.getJSONObject(i).optString("text", ""))
+                sb.toString()
+            }
+            return Pair(text, "")
+        } catch (e: Exception) {
+            return Pair(null, e.message ?: "network error")
+        }
+    }
+
+    /**
+     * Checks a model reply before it is trusted:
+     * valid JSON, allowed values, category consistent with the verdict, the echoed word really
+     * comes from the input, enough confidence, and no clash with strong local evidence.
+     * Returns (verdict or null if rejected, reason).
+     */
+    fun verify(raw: String, input: String, localScore: Int): Pair<AiVerdict?, String> {
+        val a = raw.indexOf('{')
+        val b = raw.lastIndexOf('}')
+        if (a < 0 || b <= a) return Pair(null, "no JSON object")
+        val j = try {
+            JSONObject(raw.substring(a, b + 1))
+        } catch (e: Exception) {
+            return Pair(null, "malformed JSON")
+        }
+        val verdictStr = j.optString("verdict", "").trim().uppercase()
+        val conf = j.optInt("confidence", -1)
+        val cat = j.optString("category", "").trim().lowercase()
+        val echo = Classifier.norm(j.optString("echo", "")).split(' ').firstOrNull() ?: ""
+        val reason = j.optString("reason", "").trim().take(120)
+
+        if (verdictStr != "STUDY" && verdictStr != "NOT_STUDY" && verdictStr != "UNSURE") {
+            return Pair(null, "bad verdict '$verdictStr'")
+        }
+        if (conf !in 0..100) return Pair(null, "bad confidence")
+        if (cat !in STUDY_CATS && cat !in OTHER_CATS) return Pair(null, "bad category '$cat'")
+        if (echo.isBlank() || !(" " + Classifier.norm(input) + " ").contains(" $echo ")) {
+            return Pair(null, "echoed word is not in the input")
+        }
+        val studyCat = cat in STUDY_CATS
+        if (verdictStr == "STUDY" && !studyCat) return Pair(null, "STUDY with non-study category")
+        if (verdictStr == "NOT_STUDY" && studyCat) return Pair(null, "NOT_STUDY with study category")
+
+        var verdict = when (verdictStr) {
+            "STUDY" -> Verdict.STUDY
+            "NOT_STUDY" -> Verdict.NOT_STUDY
+            else -> Verdict.UNKNOWN
+        }
+        var note = reason
+        if (conf < 55) {
+            verdict = Verdict.UNKNOWN
+            note = "low confidence"
+        }
+        if ((verdict == Verdict.STUDY && localScore <= 22) || (verdict == Verdict.NOT_STUDY && localScore >= 78)) {
+            verdict = Verdict.UNKNOWN
+            note = "disagrees with local evidence"
+        }
+        return Pair(AiVerdict(verdict, conf, cat, note), "ok")
+    }
+
+    /** Asks the model about one item. Retries once if the reply fails verification. */
+    suspend fun judge(text: String, channel: String?, localScore: Int): AiVerdict? = withContext(Dispatchers.IO) {
+        val ch = channel?.takeIf { it.isNotBlank() }
+        val msg = "Item: \"" + clean(text) + "\"" + (if (ch != null) "\nChannel: \"" + clean(ch) + "\"" else "")
+        val input = text + " " + (ch ?: "")
+        var out: AiVerdict? = null
+        var lastErr = ""
+        for (attempt in 0..1) {
+            val m = if (attempt == 0) msg else "$msg\nYour previous reply was rejected ($lastErr). Reply with ONLY the JSON object."
+            val (reply, err) = ask(m)
+            if (reply == null) {
+                lastErr = err
+                break
+            }
+            val (v, why) = verify(reply, input, localScore)
+            if (v != null) {
+                out = v
+                break
+            }
+            lastErr = why
+        }
+        out
+    }
+
+    /** Used by the Settings "Test" button. */
+    suspend fun test(): String = withContext(Dispatchers.IO) {
+        val p = Store.prefs
+        if (p.apiKey.isBlank()) return@withContext "Add an API key first."
+        val sample = "Physics One Shot Lecture Class 12 Electrostatics"
+        val (reply, err) = ask("Item: \"$sample\"\nChannel: \"Physics Wallah\"")
+        if (reply == null) return@withContext "Failed: $err"
+        val (v, why) = verify(reply, "$sample Physics Wallah", 60)
+        if (v == null) {
+            "Reply rejected by the verifier: $why. Raw reply: ${reply.take(80)}"
+        } else {
+            "Works. Verified reply: ${v.verdict} (${v.confidence}%), ${v.category}"
+        }
+    }
+}
+
+/** Quick no-key look-up: does Wikipedia describe this channel as educational or as entertainment? */
+object WebCheck {
+    private val edu = listOf(
+        "educational", "education", "tutorial", "tutorials", "lectures", "lecture", "teaching", "teacher",
+        "courses", "course", "academy", "university", "exam", "coaching", "institute", "learning",
+        "tutor", "mathematics", "science", "students", "school"
+    )
+    private val ent = listOf(
+        "comedy", "comedian", "entertainment", "vlogger", "vlogs", "gaming", "gamer", "music",
+        "prankster", "film", "songs", "reaction", "lifestyle", "celebrity", "singer", "actor"
+    )
+
+    /** 0..100 (higher = more educational), or null when nothing useful was found. */
+    suspend fun channelScore(channel: String): Int? = withContext(Dispatchers.IO) {
+        val key = Classifier.norm(channel)
+        if (key.length < 3) return@withContext null
+        val cached = Store.db.chanGet(key)
+        if (cached != null && System.currentTimeMillis() - cached.second < 30L * 24 * 3600 * 1000) {
+            return@withContext if (cached.first < 0) null else cached.first
+        }
+        try {
+            val q = URLEncoder.encode("$channel YouTube channel", "UTF-8")
+            val url = URL(
+                "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=$q&srlimit=3&format=json&utf8=1"
+            )
+            val c = url.openConnection() as HttpURLConnection
+            c.connectTimeout = 5000
+            c.readTimeout = 7000
+            c.setRequestProperty("User-Agent", "StudyStreak/1.0 (Android study tracker)")
+            if (c.responseCode !in 200..299) return@withContext null
+            val body = c.inputStream.bufferedReader().use { it.readText() }
+            val arr = JSONObject(body).getJSONObject("query").getJSONArray("search")
+            var e = 0
+            var n = 0
+            var relevant = false
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val title = Classifier.norm(o.optString("title"))
+                if (title.isBlank() || (!title.contains(key) && !key.contains(title))) continue
+                relevant = true
+                val snip = " " + Classifier.norm(o.optString("snippet").replace(Regex("<[^>]*>"), " ")) + " "
+                for (w in edu) if (snip.contains(" $w ")) e++
+                for (w in ent) if (snip.contains(" $w ")) n++
+            }
+            val score = if (!relevant || e + n == 0) -1 else (50 + 10 * (e - n)).coerceIn(10, 90)
+            Store.db.chanPut(key, score)
+            if (score < 0) null else score
+        } catch (ex: Exception) {
+            null
+        }
+    }
+}

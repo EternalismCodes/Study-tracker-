@@ -6,17 +6,24 @@ import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 
-data class DayBar(val label: String, val min: Int)
+/** COUNTED: goal reached before noon. SAVED: goal reached after noon (keeps the streak, adds nothing). */
+enum class DayState { COUNTED, SAVED, NONE }
+
+data class DayBar(val label: String, val min: Int, val state: DayState, val goalMin: Int)
 
 data class Stats(
     val todayMin: Int,
+    val todayState: DayState,
     val streak: Int,
+    val savedInStreak: Int,
     val best: Int,
     val week: List<DayBar>,
     val weekMin: Int,
@@ -27,44 +34,73 @@ data class Stats(
 )
 
 private val LEVELS = listOf(
-    "Newbie 🌱", "Scholar 📘", "Bookworm 🐛", "Brainiac 🧠", "Genius ⚡", "Sage 🔮", "Legend 👑"
+    "Newbie", "Scholar", "Bookworm", "Brainiac", "Genius", "Sage", "Legend"
 )
 const val XP_PER_LEVEL = 300
 
-fun computeStats(days: Map<String, DayRow>, goalMin: Int): Stats {
-    val goalSec = max(goalMin, 1) * 60
-    val today = LocalDate.now()
-    fun sec(d: LocalDate): Int = days[d.toString()]?.studySec ?: 0
+/** The first 12 hours of the day count; the rest of the 24 hours only saves the streak. */
+const val COUNT_BEFORE_HOUR = 12
 
-    // Today only keeps the streak alive once the goal is met; until then it runs from yesterday.
-    var d = if (sec(today) >= goalSec) today else today.minusDays(1)
+private fun stateOf(r: DayRow?, goalMin: Int): DayState {
+    if (r == null) return DayState.NONE
+    val goal = max(goalMin, 1)
+    if (r.studySec < goal * 60) return DayState.NONE
+    if (r.hitMs <= 0L) return DayState.COUNTED // older data without a timestamp
+    val hour = Instant.ofEpochMilli(r.hitMs).atZone(ZoneId.systemDefault()).hour
+    return if (hour < COUNT_BEFORE_HOUR) DayState.COUNTED else DayState.SAVED
+}
+
+fun computeStats(days: Map<String, DayRow>, currentGoal: Int): Stats {
+    val today = LocalDate.now()
+    fun goalFor(d: LocalDate): Int {
+        val g = days[d.toString()]?.goalMin ?: 0
+        return if (d == today || g <= 0) currentGoal else g
+    }
+    fun sec(d: LocalDate): Int = days[d.toString()]?.studySec ?: 0
+    fun state(d: LocalDate) = stateOf(days[d.toString()], goalFor(d))
+
+    // Today never breaks the streak while it is still running; it only adds to it once the goal is met.
+    var d = if (state(today) != DayState.NONE) today else today.minusDays(1)
     var streak = 0
-    while (sec(d) >= goalSec) {
-        streak++
+    var saved = 0
+    while (true) {
+        val st = state(d)
+        if (st == DayState.NONE) break
+        if (st == DayState.COUNTED) streak++ else saved++
         d = d.minusDays(1)
     }
 
+    // best run, walking forward through all recorded days
     var best = 0
     var run = 0
-    var prev: LocalDate? = null
-    val goalDays = days.filter { it.value.studySec >= goalSec }.keys.map { LocalDate.parse(it) }.sorted()
-    for (k in goalDays) {
-        val p = prev
-        run = if (p != null && p.plusDays(1) == k) run + 1 else 1
-        best = max(best, run)
-        prev = k
+    val first = days.keys.minOrNull()?.let { LocalDate.parse(it) }
+    if (first != null) {
+        var cur: LocalDate = first
+        while (!cur.isAfter(today)) {
+            when (state(cur)) {
+                DayState.COUNTED -> {
+                    run++
+                    best = max(best, run)
+                }
+                DayState.SAVED -> {}
+                DayState.NONE -> if (cur != today) run = 0
+            }
+            cur = cur.plusDays(1)
+        }
     }
     best = max(best, streak)
 
     val week = (6 downTo 0).map {
         val dd = today.minusDays(it.toLong())
-        DayBar(dd.dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.getDefault()), sec(dd) / 60)
+        DayBar(dd.dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.getDefault()), sec(dd) / 60, state(dd), goalFor(dd))
     }
     val total = days.values.sumOf { it.studySec } / 60
     val lvl = min(total / XP_PER_LEVEL, LEVELS.size - 1)
     return Stats(
         todayMin = sec(today) / 60,
+        todayState = state(today),
         streak = streak,
+        savedInStreak = saved,
         best = best,
         week = week,
         weekMin = week.sumOf { it.min },

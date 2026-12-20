@@ -2,6 +2,9 @@ package com.eternal.studystreak
 
 import android.app.Application
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class StudyApp : Application() {
@@ -15,6 +18,9 @@ object Store {
     lateinit var app: Context
     lateinit var db: Db
     lateinit var prefs: Prefs
+
+    /** Scope for background work such as indexing PDFs. */
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /** Bumped whenever data or settings change so the UI can refresh. */
     val changed = MutableStateFlow(0L)

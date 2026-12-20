@@ -11,16 +11,28 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -47,7 +59,7 @@ class TrackerService : Service() {
         ensureChannel()
         try {
             ServiceCompat.startForeground(
-                this, NOTIF_ID, buildNotification("Tracking your study time…"),
+                this, NOTIF_ID, buildNotification("Tracking your study time..."),
                 if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
             )
         } catch (e: Exception) {
@@ -104,7 +116,7 @@ class TrackerService : Service() {
 
     private fun refreshNotification() {
         val stats = computeStats(Store.db.allDaily(), Store.prefs.goalMin)
-        val text = "Today ${stats.todayMin}/${Store.prefs.goalMin} min · 🔥 ${stats.streak} day streak"
+        val text = "Today ${stats.todayMin}/${Store.prefs.goalMin} min  |  ${stats.streak} day streak"
         getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(text))
     }
 
@@ -206,43 +218,254 @@ class MediaListener : NotificationListenerService() {
 }
 
 /**
- * Optional "advanced mode". Reads the visible text of PDF viewers and browsers so the
- * classifier can verify what is open. Text is only held in memory for a few seconds.
+ * Optional "advanced mode".
+ *  - reads the visible text of PDF viewers, browsers and the Google app so the classifier can verify
+ *    what is open (text is held in memory for seconds, never saved);
+ *  - detects the YouTube Shorts player;
+ *  - runs the distraction guard: shows the remaining non-study budget and blocks non-study content
+ *    once the budget is used up.
  */
 class StudyAccessibilityService : AccessibilityService() {
     private var last = 0L
+    private val handler = Handler(Looper.getMainLooper())
+
+    private var pill: TextView? = null
+    private var pillLeft = 0
+    private var pillLabel = ""
+    private var blockView: View? = null
+
+    private var lastPkg = ""
+    private var lastShorts = false
+    private var lastPage: Pair<String, String>? = null
+
+    private val wm: WindowManager get() = getSystemService(WINDOW_SERVICE) as WindowManager
+
+    private val pillTick = object : Runnable {
+        override fun run() {
+            val v = pill ?: return
+            pillLeft--
+            if (pillLeft <= 0) {
+                hidePill()
+                evaluate()
+                return
+            }
+            v.text = pillText()
+            handler.postDelayed(this, 1000)
+        }
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun pillText(): String {
+        val m = pillLeft / 60
+        val s = pillLeft % 60
+        return "$pillLabel non-study time left  %d:%02d".format(m, s)
+    }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val ev = event ?: return
         val p = Store.prefs
         if (!p.advanced) return
         val pkg = ev.packageName?.toString() ?: return
-        if (pkg !in p.pdfViewers && pkg !in Known.browsers) return
+        if (pkg == packageName) return
+        val guardOn = Guard.enabled(p)
+        val watched = pkg in p.pdfViewers || pkg in Known.webApps || pkg in Known.youtube
+        if (!watched) {
+            if (guardOn && ev.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                handler.post { hidePill() }
+            }
+            return
+        }
         val now = SystemClock.elapsedRealtime()
-        if (now - last < 1500) return
+        if (now - last < 1200) return
         last = now
         try {
             val root = rootInActiveWindow ?: return
             val texts = ArrayList<String>()
-            collect(root, texts, 0)
-            if (texts.isEmpty()) return
-            val title = if (pkg in p.pdfViewers) {
-                texts.firstOrNull { it.contains(".pdf", ignoreCase = true) } ?: texts.first()
-            } else {
-                texts.first()
+            val ids = ArrayList<String>()
+            visited = 0
+            collect(root, texts, ids, 0)
+
+            var shorts = false
+            if (pkg in Known.youtube) {
+                // heuristic: the Shorts player uses view ids containing "reel" or "shorts"
+                shorts = ids.any { it.contains("reel", ignoreCase = true) || it.contains("shorts", ignoreCase = true) }
+                if (shorts) ShortsState.mark()
             }
-            WindowState.set(pkg, title, texts.take(25).joinToString(" ").take(300))
+
+            var page: Pair<String, String>? = null
+            if ((pkg in p.pdfViewers || pkg in Known.webApps) && texts.isNotEmpty()) {
+                val title = if (pkg in p.pdfViewers) {
+                    texts.firstOrNull { it.contains(".pdf", ignoreCase = true) } ?: texts.first()
+                } else {
+                    texts.first()
+                }
+                val body = texts.take(25).joinToString(" ").take(300)
+                WindowState.set(pkg, title, body)
+                page = title to body
+            }
+
+            lastPkg = pkg
+            lastShorts = shorts
+            lastPage = page
+            if (guardOn) evaluate()
         } catch (e: Exception) {
             // window vanished while reading
         }
     }
 
-    private fun collect(n: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int) {
-        if (n == null || depth > 12 || out.size > 40) return
-        val t = n.text?.toString()?.trim()
-        if (!t.isNullOrEmpty() && t.length in 2..200) out.add(t)
-        for (i in 0 until n.childCount) collect(n.getChild(i), out, depth + 1)
+    private fun evaluate() {
+        val pkg = lastPkg
+        val shorts = lastShorts
+        val page = lastPage
+        Store.scope.launch {
+            val action = Guard.evaluate(pkg, shorts, page)
+            handler.post {
+                when (action) {
+                    is GuardAction.None -> hidePill()
+                    is GuardAction.Budget -> showPill(action.leftSec, action.label)
+                    is GuardAction.Block -> showBlock(action.reason)
+                }
+            }
+        }
     }
 
-    override fun onInterrupt() {}
+    private var visited = 0
+
+    private fun collect(n: AccessibilityNodeInfo?, out: MutableList<String>, ids: MutableList<String>, depth: Int) {
+        if (n == null || depth > 14 || visited > 400) return
+        visited++
+        val t = n.text?.toString()?.trim()
+        if (!t.isNullOrEmpty() && t.length in 2..200 && out.size < 40) out.add(t)
+        n.viewIdResourceName?.let { if (ids.size < 120) ids.add(it) }
+        for (i in 0 until n.childCount) collect(n.getChild(i), out, ids, depth + 1)
+    }
+
+    // ---- overlays ---------------------------------------------------------
+
+    private fun showPill(left: Int, label: String) {
+        if (blockView != null) return
+        pillLeft = left
+        pillLabel = label
+        val existing = pill
+        if (existing != null) {
+            existing.text = pillText()
+            return
+        }
+        val tv = TextView(this)
+        tv.textSize = 14f
+        tv.setTextColor(Color.WHITE)
+        tv.typeface = Typeface.DEFAULT_BOLD
+        tv.setPadding(dp(16), dp(8), dp(16), dp(8))
+        val bg = GradientDrawable()
+        bg.cornerRadius = dp(24).toFloat()
+        bg.setColor(0xDD7C3AED.toInt())
+        tv.background = bg
+        tv.text = pillText()
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        lp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        lp.y = dp(56)
+        try {
+            wm.addView(tv, lp)
+            pill = tv
+            handler.postDelayed(pillTick, 1000)
+        } catch (e: Exception) {
+            pill = null
+        }
+    }
+
+    private fun hidePill() {
+        handler.removeCallbacks(pillTick)
+        pill?.let {
+            try {
+                wm.removeView(it)
+            } catch (e: Exception) {
+                // already gone
+            }
+        }
+        pill = null
+    }
+
+    private fun showBlock(reason: String) {
+        if (blockView != null) return
+        hidePill()
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.gravity = Gravity.CENTER
+        root.setPadding(dp(32), dp(32), dp(32), dp(32))
+        root.setBackgroundColor(0xF21B1035.toInt())
+
+        val title = TextView(this)
+        title.text = "Study time"
+        title.textSize = 30f
+        title.setTextColor(0xFFFFD23F.toInt())
+        title.typeface = Typeface.DEFAULT_BOLD
+        title.gravity = Gravity.CENTER
+
+        val msg = TextView(this)
+        msg.text = "$reason\nOnly study videos and pages work for the rest of today."
+        msg.textSize = 16f
+        msg.setTextColor(Color.WHITE)
+        msg.gravity = Gravity.CENTER
+        msg.setPadding(0, dp(12), 0, dp(24))
+
+        val btn = Button(this)
+        btn.text = "Back to my home screen"
+        btn.setOnClickListener {
+            performGlobalAction(GLOBAL_ACTION_HOME)
+            hideBlock()
+        }
+
+        root.addView(title)
+        root.addView(msg)
+        root.addView(btn)
+
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        try {
+            wm.addView(root, lp)
+            blockView = root
+            handler.postDelayed({ performGlobalAction(GLOBAL_ACTION_HOME) }, 3500)
+            handler.postDelayed({ hideBlock() }, 4500)
+        } catch (e: Exception) {
+            blockView = null
+        }
+    }
+
+    private fun hideBlock() {
+        blockView?.let {
+            try {
+                wm.removeView(it)
+            } catch (e: Exception) {
+                // already gone
+            }
+        }
+        blockView = null
+    }
+
+    override fun onInterrupt() {
+        hidePill()
+        hideBlock()
+    }
+
+    override fun onDestroy() {
+        hidePill()
+        hideBlock()
+        super.onDestroy()
+    }
 }

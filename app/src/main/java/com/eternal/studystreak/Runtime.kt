@@ -9,6 +9,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
 
+/** Does this classification count as study time under the user's "unsure" setting? */
+fun counts(r: Result, p: Prefs): Boolean =
+    r.verdict == Verdict.STUDY || (r.verdict == Verdict.UNKNOWN && p.unknownAsStudy)
+
 /** What the media sessions of the phone are playing right now (fed by MediaListener). */
 object MediaState {
     data class Info(val pkg: String, val title: String, val artist: String, val playing: Boolean)
@@ -48,6 +52,17 @@ object WindowState {
         if (p != pkg || System.currentTimeMillis() - ts > 30_000 || title.isBlank()) return null
         return title to text
     }
+}
+
+/** Set by the Accessibility Service while the YouTube Shorts player is on screen. */
+object ShortsState {
+    @Volatile private var ts: Long = 0
+
+    fun mark() {
+        ts = System.currentTimeMillis()
+    }
+
+    fun active(): Boolean = System.currentTimeMillis() - ts < 6_000
 }
 
 object Engine {
@@ -96,9 +111,6 @@ object Engine {
         }
     }
 
-    private fun counts(r: Result, p: Prefs): Boolean =
-        r.verdict == Verdict.STUDY || (r.verdict == Verdict.UNKNOWN && p.unknownAsStudy)
-
     private fun tierOf(r: Result): String = if (r.verdict == Verdict.UNKNOWN) "guess" else r.tier
 
     /** One sampling step: decide what the last [secs] seconds were and book them. */
@@ -115,13 +127,16 @@ object Engine {
         var study: Hit? = null
         var other: Hit? = null
 
-        // 1) YouTube (or compatible) playing, in front, in the background or with the screen off
+        // 1) YouTube (or compatible) playing: in front, in the background or with the screen off
         val m = MediaState.playingVideo()
         if (m != null) {
             val shown = if (m.artist.isBlank()) m.title else "${m.title} · ${m.artist}"
-            val r = Classifier.classify("${m.title} ${m.artist}")
-            val h = Hit("YouTube", m.pkg, shown, r)
+            val r = Classifier.classify("${m.title} ${m.artist}", channel = m.artist)
+            val h = Hit("YouTube", m.pkg, shown, r, channel = m.artist, learnText = "${m.title} ${m.artist}".trim().take(300))
+            Ask.maybe(ctx, h)
             if (counts(r, p)) study = h else other = h
+        } else if (fgEff != null && fgEff in Known.youtube && ShortsState.active()) {
+            other = Hit("YouTube", fgEff, "YouTube Shorts", Result(Verdict.NOT_STUDY, "shorts", 5))
         }
 
         // 2) apps / PDFs / web in front
@@ -131,17 +146,24 @@ object Engine {
             } else if (fgEff in p.pdfViewers) {
                 val w = WindowState.recent(fgEff)
                 if (p.advanced && w != null) {
-                    val r = Classifier.classify(w.first + " " + w.second)
+                    val known = PdfIndex.lookup(ctx, w.first)
+                    val r = known ?: Classifier.classify(w.first + " " + w.second, deep = true)
                     val h = Hit("PDF", fgEff, w.first.take(90), r)
+                    if (known == null) Ask.maybe(ctx, h)
                     if (counts(r, p)) study = h else if (other == null) other = h
                 } else if (p.countUnverifiedPdf) {
-                    study = Hit("PDF", fgEff, "PDF in ${label(ctx, fgEff)} (unverified)", Result(Verdict.STUDY, "unverified"))
+                    study = Hit(
+                        "PDF", fgEff, "PDF in ${label(ctx, fgEff)} (unverified)",
+                        Result(Verdict.STUDY, "unverified", 70)
+                    )
                 }
-            } else if (p.advanced && fgEff in Known.browsers) {
+            } else if (p.advanced && fgEff in Known.webApps) {
                 val w = WindowState.recent(fgEff)
                 if (w != null) {
                     val r = Classifier.classify(w.first + " " + w.second)
-                    if (counts(r, p)) study = Hit("Web", fgEff, w.first.take(90), r)
+                    val h = Hit("Web", fgEff, w.first.take(90), r, learnText = (w.first + " " + w.second).trim().take(300))
+                    Ask.maybe(ctx, h)
+                    if (counts(r, p)) study = h else if (r.verdict == Verdict.NOT_STUDY && other == null) other = h
                 }
             }
         }
@@ -151,20 +173,27 @@ object Engine {
         val o = other
         when {
             s != null -> {
-                db.addSeconds(day, secs, 0)
-                db.addLog(day, s.kind, s.pkg, s.title, "STUDY", tierOf(s.result), secs)
-                live.value = Live("studying", s.title, true)
+                val goal = p.goalMin
+                db.addSeconds(day, secs, 0, goal)
+                db.addLog(day, s.kind, s.pkg, s.title, "STUDY", tierOf(s.result), secs, s.result.score)
+                db.segTouch(
+                    day, now, secs, s.kind, s.title, s.channel,
+                    Subjects.of("${s.title} ${s.channel}") ?: ""
+                )
+                live.value = Live("studying", s.title, true, s.result.score, tierOf(s.result))
             }
             o != null -> {
-                db.addSeconds(day, 0, secs)
-                db.addLog(day, o.kind, o.pkg, o.title, "NOT_STUDY", tierOf(o.result), secs)
-                live.value = Live("distracted", o.title, false)
+                db.addSeconds(day, 0, secs, p.goalMin)
+                db.addLog(day, o.kind, o.pkg, o.title, "NOT_STUDY", tierOf(o.result), secs, o.result.score)
+                if (o.kind == "YouTube") db.addUsage(day, "yt", secs)
+                if (o.kind == "Web") db.addUsage(day, "web", secs)
+                live.value = Live("distracted", o.title, false, o.result.score, tierOf(o.result))
             }
             fgEff != null -> {
-                db.addSeconds(day, 0, secs)
-                live.value = Live("other", label(ctx, fgEff), false)
+                db.addSeconds(day, 0, secs, p.goalMin)
+                live.value = Live("other", label(ctx, fgEff), false, 50, "")
             }
-            else -> live.value = Live("idle", "", false)
+            else -> live.value = Live("idle", "", false, 50, "")
         }
         Store.bump()
     }

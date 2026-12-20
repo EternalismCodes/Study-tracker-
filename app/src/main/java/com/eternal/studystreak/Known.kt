@@ -24,25 +24,68 @@ object Known {
         "com.amazon.kindle" to "Kindle"
     )
 
-    /** Well known study apps; shown as one-tap suggestions if installed. */
+    /** Well known study apps; shown as one-tap suggestions if installed. Unknown packages are simply never matched. */
     val presets = mapOf(
-        "com.duolingo" to "Duolingo",
-        "org.khanacademy.android" to "Khan Academy",
-        "com.ichi2.anki" to "AnkiDroid",
+        // Indian exam and school platforms
+        "xyz.penpencil.physicswala" to "Physics Wallah",
         "com.penpencil.physicswala" to "Physics Wallah",
         "com.unacademyapp" to "Unacademy",
         "com.byjus.thelearningapp" to "BYJU'S",
+        "com.byjus.neetprep" to "BYJU'S Exam Prep",
+        "com.gradeup.baseapp" to "BYJU'S Exam Prep (Gradeup)",
         "com.vedantu.app" to "Vedantu",
         "com.doubtnutapp" to "Doubtnut",
         "com.testbook.tbapp" to "Testbook",
+        "com.adda247.app" to "Adda247",
+        "com.allen.digital" to "ALLEN",
+        "com.aakash.app" to "Aakash",
+        "com.embibe.student" to "Embibe",
+        "com.toppr.learning" to "Toppr",
+        "com.oliveboard.prepare" to "Oliveboard",
+        "com.diksha.mobile" to "DIKSHA",
+        "in.gov.diksha.app" to "DIKSHA",
+        "com.ncert.ncertbooks" to "NCERT Books",
+        "in.swayam.app" to "SWAYAM",
+        // global learning platforms
+        "org.khanacademy.android" to "Khan Academy",
         "org.coursera.android" to "Coursera",
         "com.udemy.android" to "Udemy",
+        "org.edx.mobile" to "edX",
+        "com.linkedin.android.learning" to "LinkedIn Learning",
+        "com.skillshare.Skillshare" to "Skillshare",
+        "org.brilliant.android" to "Brilliant",
+        "com.sololearn" to "Sololearn",
+        "com.getmimo" to "Mimo",
+        "co.datacamp.android" to "DataCamp",
+        "com.ted.android" to "TED",
+        // languages
+        "com.duolingo" to "Duolingo",
+        "com.memrise.android.memrisecompanion" to "Memrise",
+        "com.babbel.mobile.android.en" to "Babbel",
+        "com.busuu.android.enc" to "Busuu",
+        // revision and homework
+        "com.ichi2.anki" to "AnkiDroid",
         "com.quizlet.quizletandroid" to "Quizlet",
         "com.microblink.photomath" to "Photomath",
         "com.google.android.apps.classroom" to "Google Classroom",
+        "com.google.socratic" to "Socratic",
+        "com.chegg" to "Chegg",
+        "com.wolfram.android.alpha" to "Wolfram Alpha",
+        "com.geogebra.android" to "GeoGebra",
+        // notes
         "notion.id" to "Notion",
         "md.obsidian" to "Obsidian"
     )
+
+    private val eduWords = setOf(
+        "academy", "learn", "learning", "learner", "tutor", "tutorial", "tutorials", "exam", "exams", "study",
+        "quiz", "course", "courses", "coaching", "classes", "lectures", "lecture", "wallah", "ncert", "upsc",
+        "jee", "neet", "gate", "prep", "revision", "flashcards", "school", "edu", "education", "ssc", "ielts"
+    )
+
+    /** True when an app's name reads like an education app, so it can be suggested even if it is not in [presets]. */
+    fun looksEducational(label: String): Boolean =
+        label.lowercase().split(Regex("[^a-z0-9]+")).any { it in eduWords }
 
     val browsers = setOf(
         "com.android.chrome",
@@ -55,6 +98,11 @@ object Known {
         "com.kiwibrowser.browser",
         "com.vivaldi.browser"
     )
+
+    /** Google app / search widgets: treated like a browser (the visible search text is classified). */
+    val searchApps = setOf("com.google.android.googlequicksearchbox")
+
+    val webApps: Set<String> = browsers + searchApps
 
     fun isInstalled(ctx: Context, pkg: String): Boolean =
         ctx.packageManager.getLaunchIntentForPackage(pkg) != null
