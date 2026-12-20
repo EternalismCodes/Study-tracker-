@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">StudyStreak</string>
+    <string name="accessibility_description">Optional advanced mode. Reads the visible title of PDF viewers and browsers so StudyStreak can tell study material from everything else. Text is classified on your phone and is never saved.</string>
+</resources>

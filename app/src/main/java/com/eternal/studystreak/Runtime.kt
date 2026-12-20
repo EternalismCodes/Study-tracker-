@@ -1,0 +1,171 @@
+package com.eternal.studystreak
+
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
+import android.content.Context
+import android.content.Intent
+import android.os.PowerManager
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.time.LocalDate
+import java.util.concurrent.ConcurrentHashMap
+
+/** What the media sessions of the phone are playing right now (fed by MediaListener). */
+object MediaState {
+    data class Info(val pkg: String, val title: String, val artist: String, val playing: Boolean)
+
+    private val map = ConcurrentHashMap<String, Info>()
+
+    fun put(i: Info) {
+        map[i.pkg] = i
+    }
+
+    fun retain(pkgs: Set<String>) {
+        map.keys.retainAll(pkgs)
+    }
+
+    fun clear() = map.clear()
+
+    fun playingVideo(): Info? =
+        map.values.firstOrNull { it.playing && it.pkg in Known.youtube && it.title.isNotBlank() }
+}
+
+/** Latest visible title/text of a PDF viewer or browser (fed by the optional Accessibility Service). */
+object WindowState {
+    @Volatile private var pkg: String = ""
+    @Volatile private var title: String = ""
+    @Volatile private var text: String = ""
+    @Volatile private var ts: Long = 0
+
+    fun set(p: String, t: String, body: String) {
+        pkg = p
+        title = t
+        text = body
+        ts = System.currentTimeMillis()
+    }
+
+    /** (title, text) if fresh for this package. */
+    fun recent(p: String): Pair<String, String>? {
+        if (p != pkg || System.currentTimeMillis() - ts > 30_000 || title.isBlank()) return null
+        return title to text
+    }
+}
+
+object Engine {
+    private var curPkg: String? = null
+    private var lastEvent = 0L
+    private var homes: Set<String>? = null
+
+    val live = MutableStateFlow(Live())
+
+    private fun homePackages(ctx: Context): Set<String> {
+        homes?.let { return it }
+        val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val set = ctx.packageManager.queryIntentActivities(i, 0)
+            .map { it.activityInfo.packageName }
+            .toMutableSet()
+        set.add("com.android.systemui")
+        homes = set
+        return set
+    }
+
+    private fun label(ctx: Context, pkg: String): String = try {
+        val pm = ctx.packageManager
+        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+    } catch (e: Exception) {
+        pkg
+    }
+
+    /** Walks usage events since the last tick to know which app is in front. */
+    private fun refreshForeground(ctx: Context, now: Long) {
+        try {
+            val usm = ctx.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+            val from = if (lastEvent == 0L) now - 2 * 3600_000L else lastEvent
+            val ev = usm.queryEvents(from, now)
+            val e = UsageEvents.Event()
+            while (ev.hasNextEvent()) {
+                ev.getNextEvent(e)
+                when (e.eventType) {
+                    1 -> curPkg = e.packageName // ACTIVITY_RESUMED / MOVE_TO_FOREGROUND
+                    2 -> if (curPkg == e.packageName) curPkg = null // ACTIVITY_PAUSED / MOVE_TO_BACKGROUND
+                }
+                if (e.timeStamp + 1 > lastEvent) lastEvent = e.timeStamp + 1
+            }
+            if (lastEvent == 0L) lastEvent = now
+        } catch (e: Exception) {
+            // usage access not granted yet: nothing to read
+        }
+    }
+
+    private fun counts(r: Result, p: Prefs): Boolean =
+        r.verdict == Verdict.STUDY || (r.verdict == Verdict.UNKNOWN && p.unknownAsStudy)
+
+    private fun tierOf(r: Result): String = if (r.verdict == Verdict.UNKNOWN) "guess" else r.tier
+
+    /** One sampling step: decide what the last [secs] seconds were and book them. */
+    suspend fun tick(ctx: Context, secs: Int) {
+        val p = Store.prefs
+        val db = Store.db
+        val now = System.currentTimeMillis()
+        val power = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+
+        refreshForeground(ctx, now)
+        val fg = if (power.isInteractive) curPkg else null
+        val fgEff = if (fg == null || fg == ctx.packageName || fg in homePackages(ctx)) null else fg
+
+        var study: Hit? = null
+        var other: Hit? = null
+
+        // 1) YouTube (or compatible) playing, in front, in the background or with the screen off
+        val m = MediaState.playingVideo()
+        if (m != null) {
+            val shown = if (m.artist.isBlank()) m.title else "${m.title} · ${m.artist}"
+            val r = Classifier.classify("${m.title} ${m.artist}")
+            val h = Hit("YouTube", m.pkg, shown, r)
+            if (counts(r, p)) study = h else other = h
+        }
+
+        // 2) apps / PDFs / web in front
+        if (study == null && fgEff != null) {
+            if (fgEff in p.studyApps) {
+                study = Hit("App", fgEff, label(ctx, fgEff), Result(Verdict.STUDY, "your list"))
+            } else if (fgEff in p.pdfViewers) {
+                val w = WindowState.recent(fgEff)
+                if (p.advanced && w != null) {
+                    val r = Classifier.classify(w.first + " " + w.second)
+                    val h = Hit("PDF", fgEff, w.first.take(90), r)
+                    if (counts(r, p)) study = h else if (other == null) other = h
+                } else if (p.countUnverifiedPdf) {
+                    study = Hit("PDF", fgEff, "PDF in ${label(ctx, fgEff)} (unverified)", Result(Verdict.STUDY, "unverified"))
+                }
+            } else if (p.advanced && fgEff in Known.browsers) {
+                val w = WindowState.recent(fgEff)
+                if (w != null) {
+                    val r = Classifier.classify(w.first + " " + w.second)
+                    if (counts(r, p)) study = Hit("Web", fgEff, w.first.take(90), r)
+                }
+            }
+        }
+
+        val day = LocalDate.now().toString()
+        val s = study
+        val o = other
+        when {
+            s != null -> {
+                db.addSeconds(day, secs, 0)
+                db.addLog(day, s.kind, s.pkg, s.title, "STUDY", tierOf(s.result), secs)
+                live.value = Live("studying", s.title, true)
+            }
+            o != null -> {
+                db.addSeconds(day, 0, secs)
+                db.addLog(day, o.kind, o.pkg, o.title, "NOT_STUDY", tierOf(o.result), secs)
+                live.value = Live("distracted", o.title, false)
+            }
+            fgEff != null -> {
+                db.addSeconds(day, 0, secs)
+                live.value = Live("other", label(ctx, fgEff), false)
+            }
+            else -> live.value = Live("idle", "", false)
+        }
+        Store.bump()
+    }
+}
