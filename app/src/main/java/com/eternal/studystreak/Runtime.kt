@@ -23,10 +23,12 @@ object MediaState {
     data class Info(val pkg: String, val title: String, val artist: String, val playing: Boolean)
 
     private val map = ConcurrentHashMap<String, Info>()
+    private val lastPlay = ConcurrentHashMap<String, Long>()
 
     fun put(i: Info) {
         val was = map[i.pkg]?.playing == true
         map[i.pkg] = i
+        if (i.playing) lastPlay[i.pkg] = System.currentTimeMillis()
         if (i.playing && !was) Wake.ch.trySend(Unit)
     }
 
@@ -38,8 +40,14 @@ object MediaState {
 
     fun clear() = map.clear()
 
-    fun playingVideo(): Info? =
-        map.values.firstOrNull { it.playing && it.pkg in Known.youtube && it.title.isNotBlank() }
+    /** Playing now, or paused for less than 4 seconds (ads, buffering and seeking flicker the state). */
+    fun playingVideo(): Info? {
+        val now = System.currentTimeMillis()
+        return map.values.firstOrNull {
+            it.pkg in Known.youtube && it.title.isNotBlank() &&
+                (it.playing || now - (lastPlay[it.pkg] ?: 0L) < 4_000L)
+        }
+    }
 }
 
 /** Latest visible title/text of a PDF viewer or browser (fed by the optional Accessibility Service). */
@@ -88,16 +96,27 @@ object PdfSeen {
 /** Set by the Accessibility Service while the YouTube Shorts player is on screen. */
 object ShortsState {
     @Volatile private var ts: Long = 0
+    @Volatile private var pkg: String = ""
 
-    fun mark() {
+    fun mark(p: String) {
+        pkg = p
         ts = System.currentTimeMillis()
     }
 
-    fun active(): Boolean = System.currentTimeMillis() - ts < 6_000
+    fun clear() {
+        ts = 0
+    }
+
+    /**
+     * Sticky while YouTube stays in front: while a Short plays the screen can stay quiet for a long time,
+     * so a few seconds without a sighting must not end it.
+     */
+    fun active(fg: String?): Boolean = fg != null && fg == pkg && System.currentTimeMillis() - ts < 180_000L
 }
 
 object Engine {
     private var curPkg: String? = null
+    private var curCls: String? = null
     private var lastEvent = 0L
     private var homes: Set<String>? = null
 
@@ -135,8 +154,13 @@ object Engine {
             while (ev.hasNextEvent()) {
                 ev.getNextEvent(e)
                 when (e.eventType) {
-                    1 -> curPkg = e.packageName // ACTIVITY_RESUMED / MOVE_TO_FOREGROUND
-                    2 -> if (curPkg == e.packageName) curPkg = null // ACTIVITY_PAUSED / MOVE_TO_BACKGROUND
+                    1 -> { // ACTIVITY_RESUMED
+                        curPkg = e.packageName
+                        curCls = e.className
+                    }
+                    // ACTIVITY_PAUSED: only the activity that is in front can end it (an app opening a second
+                    // screen of its own must not look like leaving the app)
+                    2 -> if (curPkg == e.packageName && (curCls == null || curCls == e.className)) curPkg = null
                 }
                 if (e.timeStamp + 1 > lastEvent) lastEvent = e.timeStamp + 1
             }
@@ -174,7 +198,7 @@ object Engine {
             val h = Hit("YouTube", m.pkg, shown, r, channel = m.artist, learnText = "${m.title} ${m.artist}".trim().take(300))
             Ask.maybe(ctx, h)
             if (counts(r, p)) study = h else other = h
-        } else if (fgEff != null && fgEff in Known.youtube && ShortsState.active()) {
+        } else if (fgEff != null && fgEff in Known.youtube && ShortsState.active(fgEff)) {
             other = Hit("YouTube", fgEff, "YouTube Shorts", Result(Verdict.NOT_STUDY, "shorts", 5))
         }
 

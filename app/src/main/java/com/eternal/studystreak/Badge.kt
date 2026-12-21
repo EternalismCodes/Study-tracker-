@@ -30,6 +30,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,8 +104,8 @@ fun BadgeCelebration(days: Int, onDone: () -> Unit) {
                 val b = Math.toRadians((spin + i * (360f / 14) + 9f).toDouble())
                 val path = Path().apply {
                     moveTo(c.x, c.y)
-                    lineTo(c.x + (cos(a) * len).toFloat(), c.y + (sin(a) * len).toFloat())
-                    lineTo(c.x + (cos(b) * len).toFloat(), c.y + (sin(b) * len).toFloat())
+                    lineTo(c.x + cos(a).toFloat() * len, c.y + sin(a).toFloat() * len)
+                    lineTo(c.x + cos(b).toFloat() * len, c.y + sin(b).toFloat() * len)
                     close()
                 }
                 drawPath(path, Color.White.copy(alpha = 0.10f))

@@ -287,7 +287,8 @@ class MediaListener : NotificationListenerService() {
             ?: md?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
             ?: md?.getString(MediaMetadata.METADATA_KEY_AUTHOR)
             ?: ""
-        val playing = c.playbackState?.state == PlaybackState.STATE_PLAYING
+        val st = c.playbackState?.state
+        val playing = st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING
         MediaState.put(MediaState.Info(c.packageName, title, artist, playing))
     }
 }
@@ -307,8 +308,28 @@ class StudyAccessibilityService : AccessibilityService() {
     private val power by lazy { getSystemService(PowerManager::class.java) }
     private val handler = Handler(Looper.getMainLooper())
 
-    private var pill: TextView? = null
+    private var pill: View? = null
     private var pillLeft = 0
+    private var pillTime: TextView? = null
+    private var pillDot: View? = null
+
+    /** The guard must also act when the screen is quiet (a long video or Short with no UI events). */
+    private val guardPoll = object : Runnable {
+        override fun run() {
+            val p = Store.prefs
+            val pkg = lastPkg
+            if (p.trackingOn && Guard.enabled(p) && power.isInteractive &&
+                (pkg in Known.youtube || pkg in Known.entertainment || pkg in Known.webApps)
+            ) evaluate()
+            handler.postDelayed(this, 10_000)
+        }
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        handler.removeCallbacks(guardPoll)
+        handler.postDelayed(guardPoll, 10_000)
+    }
     private var nextPillAt = 0L
     private var pillLabel = ""
     private var blockView: View? = null
@@ -321,24 +342,36 @@ class StudyAccessibilityService : AccessibilityService() {
 
     private val pillTick = object : Runnable {
         override fun run() {
-            val v = pill ?: return
+            if (pill == null) return
             pillLeft--
             if (pillLeft <= 0) {
                 hidePill()
                 evaluate()
                 return
             }
-            v.text = pillText()
+            updatePill()
             handler.postDelayed(this, 1000)
         }
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    private fun pillText(): String {
-        val m = pillLeft / 60
-        val s = pillLeft % 60
-        return "$pillLabel time left  %d:%02d".format(m, s)
+    private fun timeText(): String = "%d:%02d".format(pillLeft / 60, pillLeft % 60)
+
+    private fun accent(): Int = when {
+        pillLeft <= 60 -> 0xFFFF4D8D.toInt()
+        pillLeft <= 180 -> 0xFFFFA63D.toInt()
+        else -> 0xFF8B5CF6.toInt()
+    }
+
+    private fun updatePill() {
+        pillTime?.text = timeText()
+        (pillDot?.background as? GradientDrawable)?.setColor(accent())
+    }
+
+    private fun statusBarHeight(): Int {
+        val id = resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (id > 0) resources.getDimensionPixelSize(id) else dp(24)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -362,7 +395,14 @@ class StudyAccessibilityService : AccessibilityService() {
         // any other app is only peeked at when its window changes, to notice a ".pdf" file name
         val probe = !watched && ev.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             pkg != "com.android.systemui"
-        if (!watched && !probe) return
+        if (!watched && !probe) {
+            if (ev.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                lastPkg = pkg
+                lastShorts = false
+                lastPage = null
+            }
+            return
+        }
         if (!watched && guardOn) handler.post { hidePill() }
         val now = SystemClock.elapsedRealtime()
         if (isFun) {
@@ -396,7 +436,7 @@ class StudyAccessibilityService : AccessibilityService() {
                 // the Shorts player has its own view ids; plain "reel"/"shorts" also appears in normal watch pages
                 val markers = listOf("reel_player", "reel_watch", "shorts_player", "reel_recycler")
                 shorts = ids.any { id -> markers.any { id.contains(it, ignoreCase = true) } }
-                if (shorts) ShortsState.mark()
+                if (shorts) ShortsState.mark(pkg)
             }
 
             var page: Pair<String, String>? = null
@@ -423,7 +463,7 @@ class StudyAccessibilityService : AccessibilityService() {
 
     private fun evaluate() {
         val pkg = lastPkg
-        val shorts = lastShorts
+        val shorts = lastShorts || ShortsState.active(pkg)
         val page = lastPage
         Store.scope.launch {
             val action = Guard.evaluate(pkg, shorts, page)
@@ -463,21 +503,42 @@ class StudyAccessibilityService : AccessibilityService() {
         if (blockView != null) return
         pillLeft = left
         pillLabel = label
-        val existing = pill
-        if (existing != null) {
-            existing.text = pillText()
+        if (pill != null) {
+            updatePill()
             return
         }
-        val tv = TextView(this)
-        tv.textSize = 14f
-        tv.setTextColor(Color.WHITE)
-        tv.typeface = Typeface.DEFAULT_BOLD
-        tv.setPadding(dp(16), dp(8), dp(16), dp(8))
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(dp(12), dp(6), dp(14), dp(6))
         val bg = GradientDrawable()
-        bg.cornerRadius = dp(24).toFloat()
-        bg.setColor(0xDD7C3AED.toInt())
-        tv.background = bg
-        tv.text = pillText()
+        bg.cornerRadius = dp(20).toFloat()
+        bg.setColor(0xE60E0A1F.toInt())
+        bg.setStroke(dp(1), 0x33FFFFFF)
+        row.background = bg
+
+        val dot = View(this)
+        val dotBg = GradientDrawable()
+        dotBg.shape = GradientDrawable.OVAL
+        dotBg.setColor(accent())
+        dot.background = dotBg
+        row.addView(dot, LinearLayout.LayoutParams(dp(8), dp(8)))
+
+        val lbl = TextView(this)
+        lbl.text = pillLabel
+        lbl.textSize = 12f
+        lbl.setTextColor(0xB3FFFFFF.toInt())
+        lbl.setPadding(dp(8), 0, dp(10), 0)
+        row.addView(lbl)
+
+        val time = TextView(this)
+        time.text = timeText()
+        time.textSize = 14f
+        time.setTextColor(Color.WHITE)
+        time.typeface = Typeface.DEFAULT_BOLD
+        time.fontFeatureSettings = "tnum"
+        row.addView(time)
+
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -488,10 +549,15 @@ class StudyAccessibilityService : AccessibilityService() {
             PixelFormat.TRANSLUCENT
         )
         lp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        lp.y = dp(56)
+        lp.y = statusBarHeight() + dp(6)
+        row.alpha = 0f
+        row.translationY = -dp(12).toFloat()
         try {
-            wm.addView(tv, lp)
-            pill = tv
+            wm.addView(row, lp)
+            pill = row
+            pillTime = time
+            pillDot = dot
+            row.animate().alpha(1f).translationY(0f).setDuration(220).start()
             handler.postDelayed(pillTick, 1000)
             handler.postDelayed(pillAutoHide, 6000)
         } catch (e: Exception) {
@@ -504,14 +570,17 @@ class StudyAccessibilityService : AccessibilityService() {
     private fun hidePill() {
         handler.removeCallbacks(pillTick)
         handler.removeCallbacks(pillAutoHide)
-        pill?.let {
+        val v = pill ?: return
+        pill = null
+        pillTime = null
+        pillDot = null
+        v.animate().alpha(0f).translationY(-dp(8).toFloat()).setDuration(160).withEndAction {
             try {
-                wm.removeView(it)
+                wm.removeView(v)
             } catch (e: Exception) {
                 // already gone
             }
-        }
-        pill = null
+        }.start()
     }
 
     /** Over the limit: pause the video, step back once, and tell the user. Never sends them home. */
@@ -532,42 +601,66 @@ class StudyAccessibilityService : AccessibilityService() {
 
     private val blockAutoHide = Runnable { hideBlock() }
 
+    private fun chip(text: String, filled: Boolean, onClick: () -> Unit): TextView {
+        val t = TextView(this)
+        t.text = text
+        t.textSize = 14f
+        t.typeface = Typeface.DEFAULT_BOLD
+        t.setTextColor(if (filled) Color.WHITE else 0xCCFFFFFF.toInt())
+        t.setPadding(dp(18), dp(10), dp(18), dp(10))
+        if (filled) {
+            val bg = GradientDrawable()
+            bg.cornerRadius = dp(20).toFloat()
+            bg.setColor(0xFF7C3AED.toInt())
+            t.background = bg
+        }
+        t.setOnClickListener { onClick() }
+        return t
+    }
+
     private fun showBlock(reason: String) {
         if (blockView != null) return
         hidePill()
         val card = LinearLayout(this)
         card.orientation = LinearLayout.VERTICAL
-        card.setPadding(dp(20), dp(16), dp(20), dp(12))
+        card.setPadding(dp(20), dp(18), dp(16), dp(12))
         val bg = GradientDrawable()
-        bg.cornerRadius = dp(24).toFloat()
-        bg.setColor(0xF21B1035.toInt())
+        bg.cornerRadius = dp(26).toFloat()
+        bg.setColor(0xF2140F2B.toInt())
+        bg.setStroke(dp(1), 0x33FFFFFF)
         card.background = bg
 
+        val head = LinearLayout(this)
+        head.orientation = LinearLayout.HORIZONTAL
+        head.gravity = Gravity.CENTER_VERTICAL
+        val dot = View(this)
+        val dotBg = GradientDrawable()
+        dotBg.shape = GradientDrawable.OVAL
+        dotBg.setColor(0xFFFF4D8D.toInt())
+        dot.background = dotBg
+        head.addView(dot, LinearLayout.LayoutParams(dp(10), dp(10)))
         val title = TextView(this)
         title.text = "Limit reached"
-        title.textSize = 20f
-        title.setTextColor(0xFFFFD23F.toInt())
+        title.textSize = 17f
+        title.setTextColor(Color.WHITE)
         title.typeface = Typeface.DEFAULT_BOLD
+        title.setPadding(dp(10), 0, 0, 0)
+        head.addView(title)
 
         val msg = TextView(this)
-        msg.text = "$reason Study content still works. Please close this video."
+        msg.text = "$reason Study content still works. Close this video to get back to your day."
         msg.textSize = 14f
-        msg.setTextColor(Color.WHITE)
-        msg.setPadding(0, dp(6), 0, dp(8))
+        msg.setLineSpacing(0f, 1.15f)
+        msg.setTextColor(0xCCFFFFFF.toInt())
+        msg.setPadding(0, dp(8), dp(4), dp(10))
 
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
-        row.gravity = Gravity.END
-        val close = Button(this)
-        close.text = "Close it"
-        close.setOnClickListener { closeIt() }
-        val ok = Button(this)
-        ok.text = "OK"
-        ok.setOnClickListener { hideBlock() }
-        row.addView(ok)
-        row.addView(close)
+        row.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        row.addView(chip("OK", false) { hideBlock() })
+        row.addView(chip("Close it", true) { closeIt() })
 
-        card.addView(title)
+        card.addView(head)
         card.addView(msg)
         card.addView(row)
 
@@ -579,10 +672,13 @@ class StudyAccessibilityService : AccessibilityService() {
             PixelFormat.TRANSLUCENT
         )
         lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-        lp.y = dp(96)
+        lp.y = dp(88)
+        card.alpha = 0f
+        card.translationY = dp(24).toFloat()
         try {
             wm.addView(card, lp)
             blockView = card
+            card.animate().alpha(1f).translationY(0f).setDuration(240).start()
             handler.postDelayed(blockAutoHide, 10_000)
         } catch (e: Exception) {
             blockView = null
