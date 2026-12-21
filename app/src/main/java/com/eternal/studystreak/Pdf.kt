@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import com.google.mlkit.vision.common.InputImage
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
@@ -129,15 +131,40 @@ object PdfIndex {
             val v = Verdict.valueOf(hit.first)
             return Result(v, hit.second, if (v == Verdict.STUDY) 92 else if (v == Verdict.NOT_STUDY) 8 else 50)
         }
-        if (Store.prefs.pdfFolder.isNotBlank()) indexInBackground(ctx.applicationContext, k)
+        if (Store.prefs.pdfFolder.isNotBlank() || Perms.allFiles(ctx)) indexInBackground(ctx.applicationContext, k)
         return null
+    }
+
+    /** Every PDF on shared storage. Only possible with "All files access". */
+    private fun storageFiles(): List<Pair<String, Uri>> {
+        val out = ArrayList<Pair<String, Uri>>()
+        fun walk(dir: File, depth: Int) {
+            if (depth > 8 || out.size > 20000) return
+            val kids = dir.listFiles() ?: return
+            for (f in kids) {
+                if (f.name.startsWith(".")) continue
+                if (f.isDirectory) {
+                    if (depth == 1 && dir.name == "Android" && (f.name == "data" || f.name == "obb")) continue
+                    walk(f, depth + 1)
+                } else if (f.name.endsWith(".pdf", ignoreCase = true)) {
+                    out.add(f.name to Uri.fromFile(f))
+                }
+            }
+        }
+        try {
+            walk(Environment.getExternalStorageDirectory(), 0)
+        } catch (e: Exception) {
+            // unreadable directory
+        }
+        return out
     }
 
     private fun folderFiles(ctx: Context): List<Pair<String, Uri>> {
         val now = System.currentTimeMillis()
         if (now - listedAt < 5 * 60_000L && listing.isNotEmpty()) return listing
-        val tree = Uri.parse(Store.prefs.pdfFolder)
         val out = ArrayList<Pair<String, Uri>>()
+        val treeStr = Store.prefs.pdfFolder
+        val tree = Uri.parse(treeStr)
         fun walk(docId: String, depth: Int) {
             if (depth > 4 || out.size > 3000) return
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
@@ -162,11 +189,14 @@ object PdfIndex {
                 }
             }
         }
-        try {
-            walk(DocumentsContract.getTreeDocumentId(tree), 0)
-        } catch (e: Exception) {
-            // folder permission lost or folder deleted
+        if (treeStr.isNotBlank()) {
+            try {
+                walk(DocumentsContract.getTreeDocumentId(tree), 0)
+            } catch (e: Exception) {
+                // folder permission lost or folder deleted
+            }
         }
+        if (Perms.allFiles(ctx)) out.addAll(storageFiles())
         listing = out
         listedAt = now
         return out
@@ -189,7 +219,7 @@ object PdfIndex {
 
     /** Indexes every PDF in the chosen folder that has not been read yet. */
     fun scanFolder(ctx: Context) {
-        if (Store.prefs.pdfFolder.isBlank() || !scanning.compareAndSet(false, true)) return
+        if ((Store.prefs.pdfFolder.isBlank() && !Perms.allFiles(ctx)) || !scanning.compareAndSet(false, true)) return
         val app = ctx.applicationContext
         Store.scope.launch {
             try {
@@ -197,7 +227,7 @@ object PdfIndex {
                 listedAt = 0L
                 val files = folderFiles(app).filter { !Store.db.pdfHas(key(it.first)) }
                 if (files.isEmpty()) {
-                    status.value = "All PDFs in the folder are already checked."
+                    status.value = "All PDFs found are already checked."
                 } else {
                     files.forEachIndexed { i, f ->
                         status.value = "Reading ${i + 1} of ${files.size}: ${f.first.take(40)}"

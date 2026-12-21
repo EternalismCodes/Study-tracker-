@@ -112,6 +112,10 @@ fun computeStats(days: Map<String, DayRow>, currentGoal: Int): Stats {
 }
 
 object Perms {
+    /** "All files access": lets the app find and read any PDF on the phone by its title. */
+    fun allFiles(c: Context): Boolean =
+        android.os.Build.VERSION.SDK_INT >= 30 && android.os.Environment.isExternalStorageManager()
+
     fun usage(c: Context): Boolean {
         val a = c.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
         @Suppress("DEPRECATION")

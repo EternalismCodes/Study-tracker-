@@ -601,6 +601,7 @@ fun SourcesScreen(tick: Long) {
     var query by remember { mutableStateOf("") }
     val pdfStatus by PdfIndex.status.collectAsState()
     val pdfCount = remember(tick) { Store.db.pdfCount() }
+    val allFilesOk = remember(tick, resumeCounter.intValue) { Perms.allFiles(ctx) }
     var checking by remember { mutableStateOf(false) }
     var report by remember { mutableStateOf<PdfReport?>(null) }
 
@@ -664,14 +665,18 @@ fun SourcesScreen(tick: Long) {
             Pop(Modifier.fillMaxWidth().appear(1)) {
                 SectionTitle(Icons.Rounded.PictureAsPdf, "PDF library")
                 Text(
-                    "StudyStreak reads the first pages of your PDFs on this phone (OCR, English and Hindi, scanned or digital) " +
-                        "and remembers which ones are study material. When you open one later, it is recognised by its title.",
+                    "StudyStreak reads the first pages of a PDF (OCR, English and Hindi, scanned or digital) and remembers " +
+                        "whether it is study material. With all-files access it finds any PDF you open by its title and reads it " +
+                        "automatically, no folder needed. Without it, pick a folder or check files by hand.",
                     fontSize = 12.sp
                 )
-                Spacer(Modifier.height(8.dp))
+                PermRow("All files access", "Lets StudyStreak find and read any PDF on the phone. Recommended.", allFilesOk) {
+                    openAllFiles(ctx)
+                }
+                Spacer(Modifier.height(4.dp))
                 Text(
                     "$pdfCount PDF${if (pdfCount == 1) "" else "s"} checked" +
-                        (if (p.pdfFolder.isNotBlank()) "  |  folder set" else "  |  no folder yet"),
+                        (if (allFilesOk) "  |  any PDF" else if (p.pdfFolder.isNotBlank()) "  |  folder set" else "  |  no folder yet"),
                     fontWeight = FontWeight.Bold, fontSize = 13.sp
                 )
                 if (pdfStatus.isNotBlank()) Text(pdfStatus, fontSize = 12.sp, color = C.Purple)
@@ -684,7 +689,7 @@ fun SourcesScreen(tick: Long) {
                     ) {
                         Ic(Icons.Rounded.FolderOpen, Color.White, 18.dp)
                         Spacer(Modifier.width(6.dp))
-                        Text("Pick folder")
+                        Text(if (allFilesOk) "Extra folder" else "Pick folder")
                     }
                     Button(
                         onClick = { pickPdf.launch(arrayOf("application/pdf")) },
@@ -695,8 +700,10 @@ fun SourcesScreen(tick: Long) {
                         Text("Check one PDF")
                     }
                 }
-                if (p.pdfFolder.isNotBlank()) {
-                    TextButton(onClick = { PdfIndex.scanFolder(ctx) }) { Text("Scan the folder again") }
+                if (p.pdfFolder.isNotBlank() || allFilesOk) {
+                    TextButton(onClick = { PdfIndex.scanFolder(ctx) }) {
+                        Text(if (allFilesOk) "Read all PDFs on the phone now (can take a while)" else "Scan the folder again")
+                    }
                 }
             }
         }
@@ -803,6 +810,17 @@ private fun ToggleRow(label: String, icon: ImageBitmap?, checked: Boolean, onCha
 }
 
 // -------------------------------------------------------------- SETTINGS
+
+fun openAllFiles(ctx: Context) {
+    try {
+        ctx.startActivity(
+            Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${ctx.packageName}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    } catch (e: Exception) {
+        openSettings(ctx, Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+    }
+}
 
 fun openSettings(ctx: Context, action: String) {
     try {

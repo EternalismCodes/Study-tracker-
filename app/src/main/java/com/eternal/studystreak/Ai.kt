@@ -45,7 +45,7 @@ object Ai {
         val c = URL(url).openConnection() as HttpURLConnection
         c.requestMethod = "POST"
         c.connectTimeout = 7000
-        c.readTimeout = 20000
+        c.readTimeout = 60000
         c.doOutput = true
         c.setRequestProperty("content-type", "application/json")
         for ((k, v) in headers) c.setRequestProperty(k, v)
@@ -56,15 +56,30 @@ object Ai {
         return code to text
     }
 
+    /** Text of a chat "content" value: a string, a list of parts, or null (org.json would turn null into "null"). */
+    private fun textOf(v: Any?): String = when (v) {
+        null, JSONObject.NULL -> ""
+        is String -> v
+        is JSONArray -> {
+            val sb = StringBuilder()
+            for (i in 0 until v.length()) {
+                val o = v.opt(i)
+                if (o is JSONObject) sb.append(o.optString("text", "")) else if (o is String) sb.append(o)
+            }
+            sb.toString()
+        }
+        else -> ""
+    }
+
     /** Sends one user message; returns (model text or null, diagnostic). */
     private fun ask(user: String): Pair<String?, String> {
         val p = Store.prefs
         try {
-            val openai = p.llmProvider == "openai"
+            val openai = p.llmProvider == "openai" || (p.llmBase.isNotBlank() && !p.llmBase.contains("anthropic.com"))
             val resp: Pair<Int, String> = if (openai) {
                 val body = JSONObject()
                     .put("model", p.llmModel.trim())
-                    .put("max_tokens", 200)
+                    .put("max_tokens", 900)
                     .put("temperature", 0)
                     .put(
                         "messages",
@@ -80,7 +95,7 @@ object Ai {
             } else {
                 val body = JSONObject()
                     .put("model", p.llmModel.trim())
-                    .put("max_tokens", 200)
+                    .put("max_tokens", 900)
                     .put("system", SYSTEM)
                     .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", user)))
                 post(
@@ -91,13 +106,25 @@ object Ai {
             }
             if (resp.first !in 200..299) return Pair(null, "HTTP ${resp.first}: ${resp.second.take(140)}")
             val j = JSONObject(resp.second)
-            val text = if (openai) {
-                j.getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "")
+            var text: String
+            if (openai) {
+                val choice = j.getJSONArray("choices").getJSONObject(0)
+                val msg = choice.getJSONObject("message")
+                text = textOf(msg.opt("content"))
+                if (!text.contains('{')) {
+                    // reasoning models may put the answer in a separate field or run out of tokens while thinking
+                    val alt = textOf(msg.opt("reasoning_content")) + " " + textOf(msg.opt("reasoning"))
+                    if (alt.contains('{')) text = alt
+                }
+                if (text.isBlank()) {
+                    return Pair(null, "the model sent an empty reply (finish reason: ${choice.optString("finish_reason", "?")}). Try another model name.")
+                }
             } else {
                 val arr = j.getJSONArray("content")
                 val sb = StringBuilder()
                 for (i in 0 until arr.length()) sb.append(arr.getJSONObject(i).optString("text", ""))
-                sb.toString()
+                text = sb.toString()
+                if (text.isBlank()) return Pair(null, "the model sent an empty reply")
             }
             return Pair(text, "")
         } catch (e: Exception) {
