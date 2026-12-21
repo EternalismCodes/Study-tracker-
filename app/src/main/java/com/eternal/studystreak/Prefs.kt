@@ -169,6 +169,16 @@ class Prefs(c: Context) {
         get() = sp.getInt("ytLimitMin", 30)
         set(v) = edit { putInt("ytLimitMin", v) }
 
+    /** Entertainment apps (Instagram, Facebook, Netflix...) share the non-study YouTube budget. */
+    var guardFun: Boolean
+        get() = sp.getBoolean("guardFun", true)
+        set(v) = edit { putBoolean("guardFun", v) }
+
+    /** Highest streak badge that has been celebrated already. */
+    var badgeShown: Int
+        get() = sp.getInt("badgeShown", 0)
+        set(v) = edit { putInt("badgeShown", v) }
+
     var blockShorts: Boolean
         get() = sp.getBoolean("blockShorts", false)
         set(v) = edit { putBoolean("blockShorts", v) }

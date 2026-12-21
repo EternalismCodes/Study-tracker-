@@ -22,7 +22,10 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -78,8 +81,30 @@ fun Gate() {
     }
 }
 
+private val MILESTONES = listOf(1, 3, 7, 14, 30, 100)
+
 @Composable
 fun Root() {
+    val tick by Store.changed.collectAsState()
+    val st = remember(tick) { computeStats(Store.db.allDaily(), Store.prefs.goalMin) }
+    var show by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(st.streak) {
+        val m = MILESTONES.lastOrNull { st.streak >= it }
+        if (m != null && m > Store.prefs.badgeShown) show = m
+    }
+    Box(Modifier.fillMaxSize()) {
+        RootContent()
+        show?.let { d ->
+            BadgeCelebration(d) {
+                Store.prefs.badgeShown = d
+                show = null
+            }
+        }
+    }
+}
+
+@Composable
+private fun RootContent() {
     val ctx = LocalContext.current
     var tab by remember { mutableIntStateOf(0) }
     val tick by Store.changed.collectAsState()

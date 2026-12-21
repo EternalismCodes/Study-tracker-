@@ -23,6 +23,10 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
+import android.content.IntentFilter
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.withTimeoutOrNull
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.view.Gravity
@@ -66,17 +70,44 @@ class TrackerService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (screenReceiver == null) {
+            val r = object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    Wake.ch.trySend(Unit)
+                }
+            }
+            registerReceiver(r, IntentFilter(Intent.ACTION_SCREEN_ON))
+            screenReceiver = r
+        }
         if (job?.isActive != true) {
             job = scope.launch {
+                val power = getSystemService(PowerManager::class.java)
                 var last = SystemClock.elapsedRealtime()
+                var lastNotifAt = 0L
+                var lastNotifText = ""
                 while (isActive) {
+                    // Screen off and nothing playing: nothing can be studied, so sleep until the screen
+                    // turns on or playback starts instead of waking up every 15 seconds.
+                    if (!power.isInteractive && !MediaState.anyPlaying()) {
+                        Engine.live.value = Live()
+                        withTimeoutOrNull(IDLE_MS) { Wake.ch.receive() }
+                        last = SystemClock.elapsedRealtime()
+                        continue
+                    }
                     delay(TICK_MS)
                     val now = SystemClock.elapsedRealtime()
                     val secs = ((now - last) / 1000).toInt().coerceIn(1, 60)
                     last = now
                     try {
                         Engine.tick(applicationContext, secs)
-                        refreshNotification()
+                        if (now - lastNotifAt >= 60_000L) {
+                            lastNotifAt = now
+                            val text = notificationText()
+                            if (text != lastNotifText) {
+                                lastNotifText = text
+                                getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(text))
+                            }
+                        }
                     } catch (e: Exception) {
                         // never let one bad tick kill the tracker
                     }
@@ -86,7 +117,17 @@ class TrackerService : Service() {
         return START_STICKY
     }
 
+    private var screenReceiver: BroadcastReceiver? = null
+
     override fun onDestroy() {
+        screenReceiver?.let {
+            try {
+                unregisterReceiver(it)
+            } catch (e: Exception) {
+                // not registered
+            }
+        }
+        screenReceiver = null
         scope.cancel()
         super.onDestroy()
     }
@@ -114,16 +155,16 @@ class TrackerService : Service() {
             .build()
     }
 
-    private fun refreshNotification() {
+    private fun notificationText(): String {
         val stats = computeStats(Store.db.allDaily(), Store.prefs.goalMin)
-        val text = "Today ${stats.todayMin}/${Store.prefs.goalMin} min  |  ${stats.streak} day streak"
-        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(text))
+        return "Today ${stats.todayMin}/${Store.prefs.goalMin} min  |  ${stats.streak} day streak"
     }
 
     companion object {
         private const val CHANNEL = "tracker"
         private const val NOTIF_ID = 1
         private const val TICK_MS = 15_000L
+        private const val IDLE_MS = 10 * 60_000L
 
         fun stop(c: Context) {
             try {
@@ -147,6 +188,22 @@ class TrackerService : Service() {
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         TrackerService.start(context)
+    }
+}
+
+/** Lets the guard pause a video that is over its limit. */
+object MediaControl {
+    val controllers = ConcurrentHashMap<String, MediaController>()
+
+    fun pause(pkg: String?) {
+        for ((k, c) in controllers) {
+            if (pkg != null && k != pkg) continue
+            try {
+                if (c.playbackState?.state == PlaybackState.STATE_PLAYING) c.transportControls.pause()
+            } catch (e: Exception) {
+                // session went away
+            }
+        }
     }
 }
 
@@ -183,6 +240,7 @@ class MediaListener : NotificationListenerService() {
         }
         controllers.values.forEach { it.first.unregisterCallback(it.second) }
         controllers.clear()
+        MediaControl.controllers.clear()
         MediaState.clear()
         try {
             requestRebind(cn)
@@ -206,11 +264,15 @@ class MediaListener : NotificationListenerService() {
                 }
                 c.registerCallback(cb)
                 controllers[pkg] = c to cb
+                MediaControl.controllers[pkg] = c
             }
             push(c)
         }
         val gone = controllers.keys.filter { it !in keep }
-        for (pkg in gone) controllers.remove(pkg)?.let { it.first.unregisterCallback(it.second) }
+        for (pkg in gone) {
+            controllers.remove(pkg)?.let { it.first.unregisterCallback(it.second) }
+            MediaControl.controllers.remove(pkg)
+        }
         MediaState.retain(keep)
     }
 
@@ -240,6 +302,9 @@ class MediaListener : NotificationListenerService() {
  */
 class StudyAccessibilityService : AccessibilityService() {
     private var last = 0L
+    private var lastFun = 0L
+    private var lastBlockAt = 0L
+    private val power by lazy { getSystemService(PowerManager::class.java) }
     private val handler = Handler(Looper.getMainLooper())
 
     private var pill: TextView? = null
@@ -273,7 +338,7 @@ class StudyAccessibilityService : AccessibilityService() {
     private fun pillText(): String {
         val m = pillLeft / 60
         val s = pillLeft % 60
-        return "$pillLabel non-study time left  %d:%02d".format(m, s)
+        return "$pillLabel time left  %d:%02d".format(m, s)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -289,16 +354,28 @@ class StudyAccessibilityService : AccessibilityService() {
         if (!p.advanced) return
         val pkg = ev.packageName?.toString() ?: return
         if (pkg == packageName) return
+        if (!power.isInteractive) return
         val guardOn = Guard.enabled(p)
         val isPdfApp = pkg in p.pdfViewers || PdfSeen.recent(pkg)
-        val watched = isPdfApp || pkg in Known.webApps || pkg in Known.youtube
+        val isFun = guardOn && p.guardYt && p.guardFun && pkg in Known.entertainment && pkg !in p.studyApps
+        val watched = isPdfApp || isFun || pkg in Known.webApps || pkg in Known.youtube
         // any other app is only peeked at when its window changes, to notice a ".pdf" file name
         val probe = !watched && ev.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             pkg != "com.android.systemui"
         if (!watched && !probe) return
         if (!watched && guardOn) handler.post { hidePill() }
         val now = SystemClock.elapsedRealtime()
-        if (now - last < 1200) return
+        if (isFun) {
+            // whole app counts as entertainment: nothing to read, just check the budget now and then
+            if (now - lastFun < 3000) return
+            lastFun = now
+            lastPkg = pkg
+            lastShorts = false
+            lastPage = null
+            evaluate()
+            return
+        }
+        if (now - last < (if (pkg in Known.youtube) 2000 else 1500)) return
         last = now
         try {
             val root = rootInActiveWindow ?: return
@@ -352,22 +429,18 @@ class StudyAccessibilityService : AccessibilityService() {
             val action = Guard.evaluate(pkg, shorts, page)
             handler.post {
                 when (action) {
-                    is GuardAction.None -> {
-                        hidePill()
-                        nextPillAt = 0L
-                    }
+                    is GuardAction.None -> hidePill()
                     is GuardAction.Budget -> {
-                        // not a permanent banner: a few seconds when non-study viewing starts, every 3 minutes,
-                        // and for the last minute
+                        // strictly one short reminder every 3 minutes, however many videos or Shorts you open
                         val now = SystemClock.elapsedRealtime()
                         if (pill != null) {
                             pillLeft = action.leftSec
-                        } else if (action.leftSec <= 60 || now >= nextPillAt) {
+                        } else if (now >= nextPillAt) {
                             nextPillAt = now + 180_000L
                             showPill(action.leftSec, action.label)
                         }
                     }
-                    is GuardAction.Block -> showBlock(action.reason)
+                    is GuardAction.Block -> onBlock(action.reason)
                 }
             }
         }
@@ -420,13 +493,13 @@ class StudyAccessibilityService : AccessibilityService() {
             wm.addView(tv, lp)
             pill = tv
             handler.postDelayed(pillTick, 1000)
-            handler.postDelayed(pillAutoHide, 8000)
+            handler.postDelayed(pillAutoHide, 6000)
         } catch (e: Exception) {
             pill = null
         }
     }
 
-    private val pillAutoHide = Runnable { if (pillLeft > 60) hidePill() }
+    private val pillAutoHide = Runnable { hidePill() }
 
     private fun hidePill() {
         handler.removeCallbacks(pillTick)
@@ -441,60 +514,83 @@ class StudyAccessibilityService : AccessibilityService() {
         pill = null
     }
 
+    /** Over the limit: pause the video, step back once, and tell the user. Never sends them home. */
+    private fun onBlock(reason: String) {
+        MediaControl.pause(lastPkg)
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastBlockAt < 12_000L) return
+        lastBlockAt = now
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        showBlock(reason)
+    }
+
+    private fun closeIt() {
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        handler.postDelayed({ performGlobalAction(GLOBAL_ACTION_BACK) }, 450)
+        hideBlock()
+    }
+
+    private val blockAutoHide = Runnable { hideBlock() }
+
     private fun showBlock(reason: String) {
         if (blockView != null) return
         hidePill()
-        val root = LinearLayout(this)
-        root.orientation = LinearLayout.VERTICAL
-        root.gravity = Gravity.CENTER
-        root.setPadding(dp(32), dp(32), dp(32), dp(32))
-        root.setBackgroundColor(0xF21B1035.toInt())
+        val card = LinearLayout(this)
+        card.orientation = LinearLayout.VERTICAL
+        card.setPadding(dp(20), dp(16), dp(20), dp(12))
+        val bg = GradientDrawable()
+        bg.cornerRadius = dp(24).toFloat()
+        bg.setColor(0xF21B1035.toInt())
+        card.background = bg
 
         val title = TextView(this)
-        title.text = "Study time"
-        title.textSize = 30f
+        title.text = "Limit reached"
+        title.textSize = 20f
         title.setTextColor(0xFFFFD23F.toInt())
         title.typeface = Typeface.DEFAULT_BOLD
-        title.gravity = Gravity.CENTER
 
         val msg = TextView(this)
-        msg.text = "$reason\nOnly study videos and pages work for the rest of today."
-        msg.textSize = 16f
+        msg.text = "$reason Study content still works. Please close this video."
+        msg.textSize = 14f
         msg.setTextColor(Color.WHITE)
-        msg.gravity = Gravity.CENTER
-        msg.setPadding(0, dp(12), 0, dp(24))
+        msg.setPadding(0, dp(6), 0, dp(8))
 
-        val btn = Button(this)
-        btn.text = "Back to my home screen"
-        btn.setOnClickListener {
-            performGlobalAction(GLOBAL_ACTION_HOME)
-            hideBlock()
-        }
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.END
+        val close = Button(this)
+        close.text = "Close it"
+        close.setOnClickListener { closeIt() }
+        val ok = Button(this)
+        ok.text = "OK"
+        ok.setOnClickListener { hideBlock() }
+        row.addView(ok)
+        row.addView(close)
 
-        root.addView(title)
-        root.addView(msg)
-        root.addView(btn)
+        card.addView(title)
+        card.addView(msg)
+        card.addView(row)
 
         val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
+            (resources.displayMetrics.widthPixels * 0.92f).toInt(),
+            WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         )
+        lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        lp.y = dp(96)
         try {
-            wm.addView(root, lp)
-            blockView = root
-            handler.postDelayed({ performGlobalAction(GLOBAL_ACTION_HOME) }, 3500)
-            handler.postDelayed({ hideBlock() }, 4500)
+            wm.addView(card, lp)
+            blockView = card
+            handler.postDelayed(blockAutoHide, 10_000)
         } catch (e: Exception) {
             blockView = null
         }
     }
 
     private fun hideBlock() {
+        handler.removeCallbacks(blockAutoHide)
         blockView?.let {
             try {
                 wm.removeView(it)

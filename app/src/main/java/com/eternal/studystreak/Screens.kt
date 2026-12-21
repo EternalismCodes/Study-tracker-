@@ -380,7 +380,7 @@ fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String
             item {
                 Pop(Modifier.fillMaxWidth().appear(4)) {
                     SectionTitle(Icons.Rounded.Shield, "Non-study budget today")
-                    if (p.guardYt) BudgetBar("YouTube", ytUsed, p.ytLimitMin)
+                    if (p.guardYt) BudgetBar("Entertainment (YouTube, Instagram...)", ytUsed, p.ytLimitMin)
                     if (p.guardWeb) BudgetBar("Web and Google", webUsed, p.webLimitMin)
                 }
             }
@@ -472,7 +472,7 @@ fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String
                 Text("Streak badges", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    listOf(3, 7, 14, 30, 100).forEach { m ->
+                    listOf(1, 3, 7, 14, 30, 100).forEach { m ->
                         val got = s.best >= m
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Ic(
@@ -942,6 +942,7 @@ fun SettingsScreen(resumes: Int) {
     var testing by remember { mutableStateOf(false) }
     var testMsg by remember { mutableStateOf("") }
     var guardYt by remember { mutableStateOf(p.guardYt) }
+    var guardFun by remember { mutableStateOf(p.guardFun) }
     var ytLimit by remember { mutableFloatStateOf(p.ytLimitMin.toFloat()) }
     var shorts by remember { mutableStateOf(p.blockShorts) }
     var guardWeb by remember { mutableStateOf(p.guardWeb) }
@@ -1216,7 +1217,7 @@ fun SettingsScreen(resumes: Int) {
                         Text("Turn on Advanced mode above first.", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
-                SwitchRow("Limit non-study YouTube", "Includes Shorts. A countdown shows on screen while you watch.", guardYt) {
+                SwitchRow("Limit entertainment", "Non-study YouTube including Shorts, plus entertainment apps if you leave them on below. Games are never limited. A short reminder shows every 3 minutes.", guardYt) {
                     guardYt = it
                     p.guardYt = it
                 }
@@ -1230,6 +1231,10 @@ fun SettingsScreen(resumes: Int) {
                         steps = 35,
                         colors = SliderDefaults.colors(thumbColor = C.Ink, activeTrackColor = C.Pink)
                     )
+                    SwitchRow("Include Instagram, Facebook, Netflix and similar", "Social and video apps share the same daily budget. No AI is used on them.", guardFun) {
+                        guardFun = it
+                        p.guardFun = it
+                    }
                     SwitchRow("Block Shorts completely", "Shorts never play, even within your budget.", shorts) {
                         shorts = it
                         p.blockShorts = it

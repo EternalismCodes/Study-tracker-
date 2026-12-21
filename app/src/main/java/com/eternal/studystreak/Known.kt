@@ -92,6 +92,18 @@ object Known {
     fun looksEducational(label: String): Boolean =
         label.lowercase().split(Regex("[^a-z0-9]+")).any { it in eduWords }
 
+    /** Entertainment and social apps (games excluded). Whole-app time counts against the entertainment budget. */
+    val entertainment = setOf(
+        "com.instagram.android", "com.instagram.lite", "com.instagram.barcelona",
+        "com.facebook.katana", "com.facebook.lite", "com.snapchat.android",
+        "com.zhiliaoapp.musically", "com.ss.android.ugc.trill", "com.twitter.android",
+        "com.reddit.frontpage", "com.pinterest", "com.tumblr", "com.ninegag.android.app",
+        "com.netflix.mediaclient", "com.amazon.avod.thirdpartyclient", "in.startv.hotstar",
+        "in.startv.hotstar.dplus", "com.jio.media.ondemand", "com.sonyliv", "com.graymatrix.did",
+        "com.mxtech.videoplayer.ad", "tv.twitch.android.app", "in.mohalla.sharechat",
+        "in.mohalla.video", "com.eka.moj", "com.disney.disneyplus", "com.google.android.apps.youtube.kids"
+    )
+
     val browsers = setOf(
         "com.android.chrome",
         "org.mozilla.firefox",

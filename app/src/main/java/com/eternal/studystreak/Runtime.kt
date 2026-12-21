@@ -14,14 +14,23 @@ fun counts(r: Result, p: Prefs): Boolean =
     r.verdict == Verdict.STUDY || (r.verdict == Verdict.UNKNOWN && p.unknownAsStudy)
 
 /** What the media sessions of the phone are playing right now (fed by MediaListener). */
+/** Wakes the tracker loop early (screen on, something started playing) so idle sleeping loses nothing. */
+object Wake {
+    val ch = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+}
+
 object MediaState {
     data class Info(val pkg: String, val title: String, val artist: String, val playing: Boolean)
 
     private val map = ConcurrentHashMap<String, Info>()
 
     fun put(i: Info) {
+        val was = map[i.pkg]?.playing == true
         map[i.pkg] = i
+        if (i.playing && !was) Wake.ch.trySend(Unit)
     }
+
+    fun anyPlaying(): Boolean = map.values.any { it.playing }
 
     fun retain(pkgs: Set<String>) {
         map.keys.retainAll(pkgs)
@@ -105,11 +114,15 @@ object Engine {
         return set
     }
 
-    private fun label(ctx: Context, pkg: String): String = try {
-        val pm = ctx.packageManager
-        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
-    } catch (e: Exception) {
-        pkg
+    private val labels = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private fun label(ctx: Context, pkg: String): String = labels.getOrPut(pkg) {
+        try {
+            val pm = ctx.packageManager
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        } catch (e: Exception) {
+            pkg
+        }
     }
 
     /** Walks usage events since the last tick to know which app is in front. */
@@ -169,6 +182,9 @@ object Engine {
         if (study == null && fgEff != null) {
             if (fgEff in p.studyApps) {
                 study = Hit("App", fgEff, label(ctx, fgEff), Result(Verdict.STUDY, "your list"))
+            } else if (fgEff in Known.entertainment) {
+                // no classifier here: these apps do not offer study content
+                other = Hit("App", fgEff, label(ctx, fgEff), Result(Verdict.NOT_STUDY, "entertainment app", 5))
             } else if (fgEff in p.pdfViewers || PdfSeen.recent(fgEff)) {
                 val w = WindowState.recent(fgEff)
                 if (p.advanced && w != null) {
@@ -225,7 +241,7 @@ object Engine {
             o != null -> {
                 db.addSeconds(day, 0, secs, p.goalMin)
                 db.addLog(day, o.kind, o.pkg, o.title, "NOT_STUDY", tierOf(o.result), secs, o.result.score)
-                if (o.kind == "YouTube") db.addUsage(day, "yt", secs)
+                if (o.kind == "YouTube" || (o.kind == "App" && o.pkg in Known.entertainment)) db.addUsage(day, "yt", secs)
                 if (o.kind == "Web") db.addUsage(day, "web", secs)
                 live.value = Live("distracted", o.title, false, o.result.score, tierOf(o.result))
             }

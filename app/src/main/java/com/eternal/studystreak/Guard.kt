@@ -41,9 +41,20 @@ object Guard {
             val limit = p.ytLimitMin * 60
             val used = Store.db.usage(day, "yt")
             return if (used >= limit) {
-                GuardAction.Block("You used your ${p.ytLimitMin} min of non-study YouTube today.")
+                GuardAction.Block("You used your ${p.ytLimitMin} min of entertainment today.")
             } else {
-                GuardAction.Budget(limit - used, "YouTube")
+                GuardAction.Budget(limit - used, "Entertainment")
+            }
+        }
+
+        // Instagram, Facebook, Netflix and similar: no study content there, so no classifier, just the shared budget
+        if (pkg in Known.entertainment && p.guardYt && p.guardFun && pkg !in p.studyApps) {
+            val limit = p.ytLimitMin * 60
+            val used = Store.db.usage(day, "yt")
+            return if (used >= limit) {
+                GuardAction.Block("You used your ${p.ytLimitMin} min of entertainment today.")
+            } else {
+                GuardAction.Budget(limit - used, "Entertainment")
             }
         }
 
@@ -52,7 +63,10 @@ object Guard {
             if (r.verdict != Verdict.NOT_STUDY) return GuardAction.None
             val limit = p.webLimitMin * 60
             val used = Store.db.usage(day, "web")
-            return if (used >= limit) {
+            // the Google app is never blocked, so you can always search for study material
+            return if (used >= limit && pkg in Known.searchApps) {
+                GuardAction.None
+            } else if (used >= limit) {
                 GuardAction.Block("You used your ${p.webLimitMin} min of non-study browsing today.")
             } else {
                 GuardAction.Budget(limit - used, "Web")
