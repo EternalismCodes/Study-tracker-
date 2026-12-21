@@ -72,7 +72,7 @@ object Ai {
     }
 
     /** Sends one user message; returns (model text or null, diagnostic). */
-    private fun ask(user: String): Pair<String?, String> {
+    private fun ask(user: String, system: String = SYSTEM): Pair<String?, String> {
         val p = Store.prefs
         try {
             val openai = p.llmProvider == "openai" || (p.llmBase.isNotBlank() && !p.llmBase.contains("anthropic.com"))
@@ -84,7 +84,7 @@ object Ai {
                     .put(
                         "messages",
                         JSONArray()
-                            .put(JSONObject().put("role", "system").put("content", SYSTEM))
+                            .put(JSONObject().put("role", "system").put("content", system))
                             .put(JSONObject().put("role", "user").put("content", user))
                     )
                 post(
@@ -96,7 +96,7 @@ object Ai {
                 val body = JSONObject()
                     .put("model", p.llmModel.trim())
                     .put("max_tokens", 900)
-                    .put("system", SYSTEM)
+                    .put("system", system)
                     .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", user)))
                 post(
                     cleanBase(p.llmBase.ifBlank { "https://api.anthropic.com" }) + "/v1/messages",
@@ -204,6 +204,46 @@ object Ai {
             lastErr = why
         }
         out
+    }
+
+    private const val CHAPTER_SYSTEM =
+        "You match study material to NCERT chapters. Reply with ONLY one JSON object and nothing else, in exactly this shape: " +
+            "{\"echo\":\"<one word copied from the item text>\",\"chapter_id\":<number from the list, or -1 if no chapter fits>," +
+            "\"confidence\":<integer 0-100>}. Choose a chapter only if the item is clearly about it."
+
+    /** Returns (chapter_id or -1, confidence) after checking the reply, or null if the call or the checks failed. */
+    suspend fun chooseChapter(cls: Int, item: String, list: List<Chapter>): Pair<Int, Int>? = withContext(Dispatchers.IO) {
+        val lines = list.mapIndexed { i, c -> "${i + 1}|${c.subject}|${c.name}" }.joinToString("\n")
+        val msg = "Class: $cls\nItem: \"" + clean(item) + "\"\nChapters (id|subject|name):\n" + lines
+        var lastErr = ""
+        for (attempt in 0..1) {
+            val m = if (attempt == 0) msg else "$msg\nYour previous reply was rejected ($lastErr). Reply with ONLY the JSON object."
+            val (reply, err) = ask(m, CHAPTER_SYSTEM)
+            if (reply == null) return@withContext null
+            val (r, why) = verifyChapter(reply, item, list.size)
+            if (r != null) return@withContext r
+            lastErr = why.ifBlank { err }
+        }
+        null
+    }
+
+    private fun verifyChapter(raw: String, input: String, n: Int): Pair<Pair<Int, Int>?, String> {
+        val a = raw.indexOf('{')
+        val b = raw.lastIndexOf('}')
+        if (a < 0 || b <= a) return Pair(null, "no JSON object")
+        val j = try {
+            JSONObject(raw.substring(a, b + 1))
+        } catch (e: Exception) {
+            return Pair(null, "invalid JSON")
+        }
+        val echo = Classifier.norm(j.optString("echo", ""))
+        if (echo.length < 3 || !Classifier.norm(input).contains(echo)) return Pair(null, "echo word is not in the item")
+        if (!j.has("chapter_id") || !j.has("confidence")) return Pair(null, "missing fields")
+        val id = j.optInt("chapter_id", Int.MIN_VALUE)
+        val conf = j.optInt("confidence", -1)
+        if (id != -1 && id !in 1..n) return Pair(null, "chapter_id out of range")
+        if (conf !in 0..100) return Pair(null, "confidence out of range")
+        return Pair(Pair(id, conf), "")
     }
 
     /** Used by the Settings "Test" button. */

@@ -23,6 +23,15 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Text
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -140,6 +149,8 @@ fun InsightsScreen(tick: Long) {
             Segmented(listOf("Today", "7 days", "30 days"), range) { range = it }
         }
 
+        item { ChapterBlock(tick) }
+
         if (ins.studyMin == 0) {
             item {
                 Pop(Modifier.fillMaxWidth().appear(0), color = C.Soft) {
@@ -243,4 +254,178 @@ private fun modeName(k: String) = when (k) {
     "PDF" -> "PDFs and books"
     "Web" -> "Websites"
     else -> "Study apps"
+}
+
+
+// ------------------------------------------------------------ chapters and strengths
+
+/** Class 6 to 12 chips. */
+@Composable
+fun ClassChips(selected: Int, onPick: (Int) -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        (6..12).forEach { c ->
+            val on = c == selected
+            Text(
+                "Class $c", fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                color = if (on) Color.White else C.Ink,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(if (on) C.Purple else C.Soft)
+                    .clickable { onPick(c) }
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CoverageRow(c: Coverage, index: Int) {
+    val f by animateFloatAsState(if (c.total == 0) 0f else c.touched / c.total.toFloat(), tween(800, delayMillis = index * 80), label = "cov")
+    Column {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(c.subject, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text("${c.touched} / ${c.total} chapters", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+        }
+        Spacer(Modifier.height(3.dp))
+        Box(Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp)).background(C.Soft)) {
+            Box(Modifier.fillMaxWidth(f.coerceAtLeast(0.02f)).height(12.dp).clip(RoundedCornerShape(6.dp)).background(C.Blue))
+        }
+    }
+}
+
+@Composable
+private fun StrengthRow(s: Strength, index: Int) {
+    val f by animateFloatAsState(s.score / 100f, tween(900, delayMillis = index * 90), label = "str")
+    val tone = when (s.label) {
+        "Strong" -> C.Mint
+        "Steady" -> C.Yellow
+        else -> Color(0xFFFFD6E5)
+    }
+    Column {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(s.subject, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            Text(
+                s.label, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp, color = C.Ink,
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(tone).padding(horizontal = 10.dp, vertical = 3.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("${s.score}", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = C.Purple)
+        }
+        Spacer(Modifier.height(3.dp))
+        Box(Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp)).background(C.Soft)) {
+            Box(Modifier.fillMaxWidth(f.coerceAtLeast(0.02f)).height(12.dp).clip(RoundedCornerShape(6.dp)).background(C.Purple))
+        }
+        Text("${hm(s.min30)} in 30 days. ${s.note}.", fontSize = 11.sp)
+    }
+}
+
+@Composable
+fun ChapterBlock(tick: Long) {
+    var cls by remember { mutableIntStateOf(Store.prefs.myClass) }
+    val rep = remember(tick, cls) { Chapters.report() }
+    val status by Chapters.status.collectAsState()
+
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Pop(Modifier.fillMaxWidth().appear(0), color = if (cls == 0) C.Yellow else Color.White) {
+            Head(Icons.Rounded.School, "Your class", if (cls == 0) C.Ink else C.Purple)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                if (cls == 0) "Pick your class so videos and PDFs can be matched to the right NCERT chapters."
+                else "Videos and PDFs are matched to the Class $cls NCERT chapters.",
+                fontSize = 12.sp
+            )
+            Spacer(Modifier.height(8.dp))
+            ClassChips(cls) {
+                if (it != cls) {
+                    Store.prefs.myClass = it
+                    Chapters.onClassChanged()
+                    cls = it
+                }
+            }
+        }
+
+        Pop(Modifier.fillMaxWidth().appear(1), color = Color(0xFFE6DBFF)) {
+            Head(Icons.Rounded.MenuBook, "Chapter you are on")
+            Spacer(Modifier.height(6.dp))
+            val cur = rep.current
+            if (cur == null) {
+                Text(
+                    "No chapter matched yet. Study a video or PDF whose title names a chapter" +
+                        (if (cls == 0) ", and set your class above." else ", or press Match with AI below."),
+                    fontSize = 13.sp
+                )
+            } else {
+                Text(cur.chapter, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = C.Ink)
+                Text("Class ${cur.cls}  |  ${cur.subject}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(
+                    "${hm(cur.min)} on it so far, last studied ${if (rep.currentToday) "today" else cur.lastDay}.",
+                    fontSize = 12.sp
+                )
+            }
+        }
+
+        if (rep.week.isNotEmpty()) {
+            Pop(Modifier.fillMaxWidth().appear(2)) {
+                Head(Icons.Rounded.Timer, "Chapters this week")
+                Spacer(Modifier.height(10.dp))
+                RankBars(rep.week.take(6).map { Ranked("${it.chapter} (${it.subject}, Class ${it.cls})", it.min) }, C.Blue)
+            }
+        }
+
+        if (rep.coverage.any { it.touched > 0 } && rep.coverage.isNotEmpty()) {
+            Pop(Modifier.fillMaxWidth().appear(3)) {
+                Head(Icons.Rounded.School, "Syllabus covered")
+                Text("A chapter counts once you have spent 10 minutes on it.", fontSize = 12.sp)
+                Spacer(Modifier.height(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    rep.coverage.forEachIndexed { i, c -> CoverageRow(c, i) }
+                }
+            }
+        }
+
+        Pop(Modifier.fillMaxWidth().appear(4), color = Color(0xFFD9FFF6)) {
+            Head(Icons.Rounded.EmojiEvents, "Your strengths")
+            Text(
+                "Worked out from how much, how regularly and how deeply you study each subject, and how much of the " +
+                    "syllabus you covered. It cannot see your test marks.",
+                fontSize = 12.sp
+            )
+            Spacer(Modifier.height(10.dp))
+            if (rep.strengths.isEmpty()) {
+                Text("Study for a while and your strong and weak subjects show up here.", fontSize = 13.sp)
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    rep.strengths.forEachIndexed { i, s -> StrengthRow(s, i) }
+                }
+                val weak = rep.strengths.filter { it.label != "Strong" }.takeLast(2)
+                if (rep.strengths.size >= 2 && weak.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "Give more time to: " + weak.joinToString(", ") { it.subject } + ".",
+                        fontWeight = FontWeight.ExtraBold, fontSize = 13.sp
+                    )
+                }
+            }
+        }
+
+        if (rep.untaggedMin > 0 || status.isNotBlank()) {
+            Pop(Modifier.fillMaxWidth().appear(5), color = C.Soft) {
+                if (rep.untaggedMin > 0) {
+                    Text(
+                        "${hm(rep.untaggedMin)} of study is not matched to a chapter yet (${hm(rep.taggedMin)} is).",
+                        fontSize = 13.sp, fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = { Chapters.analyzeAll() },
+                        colors = ButtonDefaults.buttonColors(containerColor = C.Purple, contentColor = Color.White)
+                    ) { Text("Match with AI") }
+                }
+                if (status.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(status, fontSize = 12.sp, color = C.Purple, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
 }

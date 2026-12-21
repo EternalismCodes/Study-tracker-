@@ -8,12 +8,19 @@ import org.json.JSONObject
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class Db(ctx: Context) : SQLiteOpenHelper(ctx, "study.db", null, 4) {
+class Db(ctx: Context) : SQLiteOpenHelper(ctx, "study.db", null, 5) {
 
     private fun createPdfTable(d: SQLiteDatabase) {
         d.execSQL(
             "CREATE TABLE IF NOT EXISTS pdf(name_key TEXT PRIMARY KEY, name TEXT NOT NULL, " +
                 "verdict TEXT NOT NULL, tier TEXT NOT NULL, ts INTEGER NOT NULL)"
+        )
+    }
+
+    private fun createChapTable(d: SQLiteDatabase) {
+        d.execSQL(
+            "CREATE TABLE IF NOT EXISTS chaptag(key TEXT PRIMARY KEY, cls INTEGER NOT NULL, subject TEXT NOT NULL, " +
+                "chapter TEXT NOT NULL, conf INTEGER NOT NULL, src TEXT NOT NULL, ts INTEGER NOT NULL)"
         )
     }
 
@@ -54,6 +61,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "study.db", null, 4) {
         createPdfTable(d)
         createExtraTables(d)
         createSegTable(d)
+        createChapTable(d)
     }
 
     override fun onUpgrade(d: SQLiteDatabase, o: Int, n: Int) {
@@ -79,6 +87,33 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "study.db", null, 4) {
             }
             createSegTable(d)
         }
+        if (o < 5) createChapTable(d)
+    }
+
+    // ---- chapter tags --------------------------------------------------------
+
+    @Synchronized
+    fun chapAll(): List<Pair<String, ChapTag>> {
+        val out = ArrayList<Pair<String, ChapTag>>()
+        readableDatabase.rawQuery("SELECT key, cls, subject, chapter, conf, src FROM chaptag", null).use { c ->
+            while (c.moveToNext()) {
+                out.add(c.getString(0) to ChapTag(c.getInt(1), c.getString(2), c.getString(3), c.getInt(4), c.getString(5)))
+            }
+        }
+        return out
+    }
+
+    @Synchronized
+    fun chapPut(key: String, t: ChapTag) {
+        writableDatabase.execSQL(
+            "INSERT OR REPLACE INTO chaptag(key, cls, subject, chapter, conf, src, ts) VALUES(?,?,?,?,?,?,?)",
+            arrayOf<Any>(key, t.cls, t.subject, t.chapter, t.conf, t.src, System.currentTimeMillis())
+        )
+    }
+
+    @Synchronized
+    fun chapClear() {
+        writableDatabase.execSQL("DELETE FROM chaptag")
     }
 
     // ---- backup ------------------------------------------------------------
@@ -408,6 +443,6 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "study.db", null, 4) {
     }
 
     companion object {
-        private val BACKUP_TABLES = listOf("daily", "log", "nb", "override", "pdf", "usage", "chan", "seg")
+        private val BACKUP_TABLES = listOf("daily", "log", "nb", "override", "pdf", "usage", "chan", "seg", "chaptag")
     }
 }

@@ -103,6 +103,7 @@ object PdfIndex {
         val (text, pages) = readText(ctx, uri)
         val r = Classifier.classify("$name $text", deep = true)
         store(name, r)
+        if (r.verdict == Verdict.STUDY) Chapters.noteText(name, text.trim().replace(Regex("\\s+"), " "))
         return PdfReport(name, r, text.trim().replace(Regex("\\s+"), " ").take(200), pages)
     }
 

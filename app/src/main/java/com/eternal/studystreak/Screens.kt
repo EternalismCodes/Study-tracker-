@@ -371,6 +371,13 @@ fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String
                         Spacer(Modifier.height(4.dp))
                         Text("Decided by: ${live.tier}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
+                    if (live.status == "studying") {
+                        val chap by Chapters.now.collectAsState()
+                        if (chap.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text("Chapter: $chap", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
                 }
             }
         }
@@ -917,6 +924,7 @@ fun SettingsScreen(resumes: Int) {
     val scope = rememberCoroutineScope()
     val p = Store.prefs
     var trackingOn by remember { mutableStateOf(p.trackingOn) }
+    var myClass by remember { mutableIntStateOf(p.myClass) }
     var dataMsg by remember { mutableStateOf("") }
     var pendingImport by remember { mutableStateOf<Uri?>(null) }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
@@ -1029,6 +1037,16 @@ fun SettingsScreen(resumes: Int) {
                     topics = n
                     p.topics = n
                     Classifier.clearCache()
+                }
+                Spacer(Modifier.height(12.dp))
+                Text("Your class (for NCERT chapter matching)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                ClassChips(myClass) {
+                    if (it != myClass) {
+                        p.myClass = it
+                        Chapters.onClassChanged()
+                        myClass = it
+                    }
                 }
             }
         }

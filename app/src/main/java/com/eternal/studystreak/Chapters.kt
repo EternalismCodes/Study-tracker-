@@ -1,0 +1,372 @@
+package com.eternal.studystreak
+
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Which NCERT chapter a video or PDF belongs to. An empty [chapter] means "looked, nothing fits". */
+data class ChapTag(val cls: Int, val subject: String, val chapter: String, val conf: Int, val src: String) {
+    val matched: Boolean get() = chapter.isNotBlank()
+    fun display(): String = "Class $cls | $subject | $chapter"
+}
+
+data class ChapRow(val cls: Int, val subject: String, val chapter: String, val min: Int, val lastDay: String, val lastEnd: Long)
+data class Coverage(val subject: String, val touched: Int, val total: Int)
+data class Strength(val subject: String, val score: Int, val label: String, val min30: Int, val days30: Int, val note: String)
+data class ChapterReport(
+    val cls: Int,
+    val current: ChapRow?,
+    val currentToday: Boolean,
+    val all: List<ChapRow>,
+    val week: List<ChapRow>,
+    val coverage: List<Coverage>,
+    val strengths: List<Strength>,
+    val taggedMin: Int,
+    val untaggedMin: Int
+)
+
+/**
+ * Matches what you study to NCERT chapters for your class.
+ * 1. keywords: the chapter name in the title / channel / PDF text, with a subject check;
+ * 2. optional AI (any provider), only when the keywords are unsure, answering from the chapter list of your class in a
+ *    fixed JSON format that is verified. Results are remembered, so each title is looked at once.
+ */
+object Chapters {
+    private val STOP = setOf(
+        "and", "the", "its", "our", "how", "what", "are", "from", "for", "with", "around", "some", "their", "that",
+        "this", "into", "does", "do", "a", "of", "in", "to", "is", "on", "or", "we"
+    )
+
+    private class Cand(val ch: Chapter, val toks: Set<String>, val phrase: String)
+
+    private fun stem(t: String) = if (t.length > 4 && t.endsWith("s") && !t.endsWith("ss")) t.dropLast(1) else t
+
+    private fun tokens(s: String): Set<String> =
+        Classifier.norm(s).split(' ').filter { it.length >= 3 && it !in STOP }.map { stem(it) }.toSet()
+
+    private val cands by lazy { Ncert.all.map { Cand(it, tokens(it.name), " " + Classifier.norm(it.name) + " ") } }
+    private val core = setOf("Physics", "Chemistry", "Maths", "Biology")
+    private val chNo = Regex("(?:chapter|ch|lesson)\\s*(\\d{1,2})")
+
+    private val tags = ConcurrentHashMap<String, ChapTag>()
+    private val seen = ConcurrentHashMap.newKeySet<String>()
+    private val loaded = AtomicBoolean(false)
+
+    /** The chapter of the item being studied right now (shown on Home). */
+    val now = MutableStateFlow("")
+    val status = MutableStateFlow("")
+
+    private fun ensureLoaded() {
+        if (loaded.compareAndSet(false, true)) {
+            for ((k, t) in Store.db.chapAll()) tags[k] = t
+        }
+    }
+
+    private val pdfExt = Regex("\\.pdf$", RegexOption.IGNORE_CASE)
+
+    fun keyOf(label: String): String = Classifier.norm(label.trim().replace(pdfExt, ""))
+
+    /** Exact tag, or a PDF/title whose key contains the other. */
+    fun find(label: String): ChapTag? {
+        ensureLoaded()
+        val k = keyOf(label)
+        tags[k]?.let { return it }
+        if (k.length < 8) return null
+        for ((key, t) in tags) {
+            if (key.length >= 8 && (k.contains(key) || key.contains(k))) return t
+        }
+        return null
+    }
+
+    // ---------------------------------------------------------------- keyword matching
+
+    private data class Scored(val ch: Chapter, val conf: Int)
+
+    private fun scoreAll(text: String, cls: Int): List<Scored> {
+        val norm = Classifier.norm(text)
+        val padded = " $norm "
+        val tt = tokens(text)
+        val subj = Subjects.of(text)
+        val cue = subj != null || padded.contains(" class ") || padded.contains(" ncert ") ||
+            padded.contains(" chapter ") || padded.contains(" cbse ")
+        val nums = chNo.findAll(text.lowercase()).mapNotNull { it.groupValues[1].toIntOrNull() }.toSet()
+        val out = ArrayList<Scored>()
+        for (c in cands) {
+            if (cls in 6..12 && c.ch.cls != cls) continue
+            if (c.toks.isEmpty()) continue
+            if (c.toks.size == 1 && !cue) continue
+            val matched = c.toks.count { it in tt }
+            val frac = matched.toDouble() / c.toks.size
+            var s = when {
+                padded.contains(c.phrase) -> 1.0
+                c.toks.size >= 2 && matched >= 2 && frac >= 0.67 -> frac * 0.9
+                c.toks.size == 1 && matched == 1 -> 0.7
+                else -> continue
+            }
+            if (subj != null && subj in core) s += if (subj == c.ch.subject) 0.12 else -0.3
+            if (c.ch.no in nums) s += 0.08
+            out.add(Scored(c.ch, (s * 100).toInt().coerceIn(0, 100)))
+        }
+        return out.sortedByDescending { it.conf }
+    }
+
+    /** (tag or null, best confidence seen). Needs a clear winner. */
+    private fun local(text: String, cls: Int): Pair<ChapTag?, Int> {
+        val sc = scoreAll(text, cls)
+        val best = sc.firstOrNull() ?: return null to 0
+        val second = sc.getOrNull(1)
+        val clear = second == null || best.conf - second.conf >= 12 ||
+            (second.ch.name == best.ch.name && second.ch.subject == best.ch.subject)
+        val tag = if (best.conf >= 60 && clear) ChapTag(best.ch.cls, best.ch.subject, best.ch.name, best.conf, "local") else null
+        return tag to best.conf
+    }
+
+    // ---------------------------------------------------------------- AI
+
+    private class Job(val key: String, val text: String, val cls: Int)
+
+    private val queue = Channel<Job>(200)
+    private var workerOn = false
+    private var aiDay = ""
+    private var aiCount = 0
+
+    private fun aiReady(): Boolean {
+        val p = Store.prefs
+        return p.aiMode > 0 && p.apiKey.isNotBlank() && p.myClass in 6..12
+    }
+
+    private fun wantsAi(hasLocal: Boolean, conf: Int): Boolean = when (Store.prefs.aiMode) {
+        1 -> conf < 35 && !hasLocal
+        2 -> !hasLocal
+        3 -> !hasLocal || conf < 75
+        4 -> true
+        else -> false
+    }
+
+    private fun startWorker() {
+        if (workerOn) return
+        workerOn = true
+        Store.scope.launch {
+            for (job in queue) {
+                val today = LocalDate.now().toString()
+                if (aiDay != today) {
+                    aiDay = today
+                    aiCount = 0
+                }
+                if (aiCount >= 120) {
+                    status.value = "Daily AI limit for chapters reached. The rest continues tomorrow."
+                    continue
+                }
+                aiCount++
+                runAi(job)
+                delay(700)
+            }
+        }
+    }
+
+    private suspend fun runAi(job: Job) {
+        val list = Ncert.forClass(job.cls)
+        if (list.isEmpty()) return
+        val r = Ai.chooseChapter(job.cls, job.text.take(500), list)
+        val prior = tags[job.key]
+        if (r == null) {
+            // call failed: keep what we had, retry later
+            return
+        }
+        val (id, conf) = r
+        var tag = ChapTag(job.cls, "", "", conf, "none")
+        if (id >= 1 && conf >= 55) {
+            val pick = list[id - 1]
+            val subj = Subjects.of(job.text)
+            val clash = subj != null && subj in core && pick.subject in core && subj != pick.subject
+            if (!clash) tag = ChapTag(pick.cls, pick.subject, pick.name, conf, "ai")
+        }
+        if (!tag.matched && prior != null && prior.matched) return // never replace a keyword match with "nothing"
+        put(job.key, tag)
+    }
+
+    private fun put(key: String, t: ChapTag) {
+        tags[key] = t
+        Store.db.chapPut(key, t)
+        Store.bump()
+    }
+
+    // ---------------------------------------------------------------- entry points
+
+    /** Called by the engine for every study label. Cheap: keyword match once per title, AI queued only if needed. */
+    fun note(label: String, kind: String, extra: String = "") {
+        if (kind == "App" || label.isBlank()) return
+        ensureLoaded()
+        val key = keyOf(label)
+        if (key.length < 4) return
+        val have = tags[key]
+        if (have != null) {
+            now.value = if (have.matched) have.display() else ""
+            return
+        }
+        if (!seen.add(key)) {
+            now.value = find(label)?.takeIf { it.matched }?.display() ?: ""
+            return
+        }
+        val cls = Store.prefs.myClass
+        val text = "$label $extra"
+        val (tag, conf) = local(text, cls)
+        if (tag != null) put(key, tag)
+        now.value = tag?.display() ?: ""
+        if (aiReady() && wantsAi(tag != null, conf) && queue.trySend(Job(key, text, cls)).isSuccess) startWorker()
+    }
+
+    /** PDF with its OCR text available: richer than the title alone. */
+    fun noteText(name: String, text: String) {
+        val key = keyOf(name)
+        if (key.length < 4) return
+        ensureLoaded()
+        val cls = Store.prefs.myClass
+        val full = "$name ${text.take(600)}"
+        val (tag, conf) = local(full, cls)
+        val old = tags[key]
+        if (tag != null && (old == null || !old.matched || old.src != "ai")) put(key, tag)
+        else if (old == null && aiReady() && wantsAi(false, conf) && queue.trySend(Job(key, full, cls)).isSuccess) startWorker()
+        else if (old != null && !old.matched && aiReady() && queue.trySend(Job(key, full, cls)).isSuccess) startWorker()
+    }
+
+    /** Class changed: tags depend on it, so start fresh. */
+    fun onClassChanged() {
+        Store.db.chapClear()
+        tags.clear()
+        seen.clear()
+        now.value = ""
+        status.value = ""
+        Store.bump()
+    }
+
+    /** "Match with AI" button: sends every study item that has no chapter yet. */
+    fun analyzeAll(): Int {
+        ensureLoaded()
+        if (!aiReady()) {
+            status.value = "Set your class, turn AI on and add an API key in Settings first."
+            return 0
+        }
+        val from = LocalDate.now().minusDays(120).toString()
+        val labels = LinkedHashMap<String, String>()
+        for (s in Store.db.segs(from).asReversed()) {
+            if (s.mode == "App") continue
+            val k = keyOf(s.label)
+            if (k.length < 4 || labels.containsKey(k)) continue
+            val t = tags[k]
+            if (t != null && t.matched) continue
+            labels[k] = s.label
+            if (labels.size >= 40) break
+        }
+        val cls = Store.prefs.myClass
+        var sent = 0
+        for ((k, l) in labels) {
+            if (queue.trySend(Job(k, l, cls)).isSuccess) sent++
+        }
+        if (sent > 0) startWorker()
+        status.value = if (sent == 0) "Everything has been looked at already." else "Matching $sent item${if (sent == 1) "" else "s"} with AI..."
+        return sent
+    }
+
+    // ---------------------------------------------------------------- report
+
+    fun report(): ChapterReport {
+        ensureLoaded()
+        val p = Store.prefs
+        val today = LocalDate.now()
+        val from = today.minusDays(120).toString()
+        val weekFrom = today.minusDays(6).toString()
+        val monthFrom = today.minusDays(29).toString()
+        val segs = Store.db.segs(from)
+
+        class Acc(var ms: Long = 0, var lastDay: String = "", var lastEnd: Long = 0, var weekMs: Long = 0)
+        val acc = HashMap<Triple<Int, String, String>, Acc>()
+        var taggedMs = 0L
+        var untaggedMs = 0L
+        class Sub(var ms: Long = 0, val days: HashSet<String> = HashSet())
+        val subs = HashMap<String, Sub>()
+
+        for (s in segs) {
+            if (s.mode == "App" && s.subject.isBlank()) continue
+            val len = s.end - s.start
+            val t = if (s.mode == "App") null else find(s.label)?.takeIf { it.matched }
+            if (t != null) {
+                val a = acc.getOrPut(Triple(t.cls, t.subject, t.chapter)) { Acc() }
+                a.ms += len
+                if (s.end > a.lastEnd) {
+                    a.lastEnd = s.end
+                    a.lastDay = s.day
+                }
+                if (s.day >= weekFrom) a.weekMs += len
+                taggedMs += len
+            } else if (s.mode != "App") {
+                untaggedMs += len
+            }
+            if (s.day >= monthFrom) {
+                val subject = t?.subject ?: s.subject
+                if (subject.isNotBlank()) {
+                    val x = subs.getOrPut(subject) { Sub() }
+                    x.ms += len
+                    x.days.add(s.day)
+                }
+            }
+        }
+
+        fun rows(sel: (Acc) -> Long) = acc.entries
+            .map { (k, a) -> ChapRow(k.first, k.second, k.third, (sel(a) / 60_000L).toInt(), a.lastDay, a.lastEnd) }
+            .filter { it.min > 0 }
+            .sortedByDescending { it.min }
+        val all = rows { it.ms }
+        val week = rows { it.weekMs }
+        val current = all.maxByOrNull { it.lastEnd }
+
+        // coverage of the syllabus of the chosen class (or of every class that shows up)
+        val classes = if (p.myClass in 6..12) listOf(p.myClass) else all.map { it.cls }.distinct().sorted()
+        val coverage = ArrayList<Coverage>()
+        val covBySubject = HashMap<String, Int>()
+        for (c in classes) {
+            val list = Ncert.forClass(c)
+            for (subject in list.map { it.subject }.distinct()) {
+                val total = list.count { it.subject == subject }
+                val touched = all.count { it.cls == c && it.subject == subject && it.min >= 10 }
+                coverage.add(Coverage(if (classes.size > 1) "Class $c $subject" else subject, touched, total))
+                if (classes.size == 1) covBySubject[subject] = if (total == 0) 0 else touched * 100 / total
+            }
+        }
+
+        // strengths: from time, regularity, depth and (for NCERT subjects) syllabus coverage; not from marks
+        val strengths = subs.entries.map { (subject, x) ->
+            val min30 = (x.ms / 60_000L).toInt()
+            val days = x.days.size
+            val consistency = minOf(100, days * 100 / 12)
+            val volume = minOf(100, min30 * 100 / 600)
+            val chapters = all.filter { it.subject == subject && it.min >= 10 }
+            val depth = if (chapters.isEmpty()) 0 else minOf(100, chapters.map { it.min }.average().toInt() * 100 / 60)
+            val cov = covBySubject[subject]
+            val score = if (cov != null) {
+                (0.35 * cov + 0.25 * consistency + 0.2 * depth + 0.2 * volume).toInt()
+            } else {
+                (0.45 * consistency + 0.55 * volume).toInt()
+            }
+            val label = when {
+                score >= 70 -> "Strong"
+                score >= 40 -> "Steady"
+                else -> "Needs more time"
+            }
+            val note = if (cov != null) {
+                val t = coverage.firstOrNull { it.subject == subject }
+                "${t?.touched ?: 0} of ${t?.total ?: 0} chapters studied, $days study days this month"
+            } else {
+                "$days study days this month"
+            }
+            Strength(subject, score.coerceIn(0, 100), label, min30, days, note)
+        }.filter { it.min30 > 0 }.sortedByDescending { it.score }
+
+        val currentToday = current != null && current.lastDay == today.toString()
+        return ChapterReport(p.myClass, current, currentToday, all, week, coverage, strengths, (taggedMs / 60_000L).toInt(), (untaggedMs / 60_000L).toInt())
+    }
+}

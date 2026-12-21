@@ -260,6 +260,7 @@ object Engine {
                     day, now, secs, s.kind, s.title, s.channel,
                     Subjects.of("${s.title} ${s.channel}") ?: ""
                 )
+                Chapters.note(s.title, s.kind, s.channel)
                 live.value = Live("studying", s.title, true, s.result.score, tierOf(s.result))
             }
             o != null -> {

@@ -16,6 +16,11 @@ class Prefs(c: Context) {
     }
 
     /** Master switch: when false nothing is tracked, read or shown. */
+    /** NCERT class (6 to 12) used to match videos and PDFs to chapters; 0 = not set. */
+    var myClass: Int
+        get() = sp.getInt("myClass", 0)
+        set(v) = edit { putInt("myClass", v) }
+
     var trackingOn: Boolean
         get() = sp.getBoolean("trackingOn", true)
         set(v) = edit { putBoolean("trackingOn", v) }
