@@ -12,8 +12,20 @@ android {
         applicationId = "com.eternal.studystreak"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        // every CI build gets a higher number so Android accepts it as an update
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt() + 10
+        versionName = "1.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
+    }
+
+    // One fixed key for every build. Without it each CI run signs with a new random key and Android
+    // refuses to install a build over the previous one.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "studystreak"
+            keyAlias = "studystreak"
+            keyPassword = "studystreak"
+        }
     }
 
     buildTypes {

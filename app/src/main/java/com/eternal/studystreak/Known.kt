@@ -21,7 +21,12 @@ object Known {
         "com.flyersoft.moonreaderp" to "Moon+ Reader Pro",
         "com.flyersoft.moonreader" to "Moon+ Reader",
         "com.google.android.apps.books" to "Google Play Books",
-        "com.amazon.kindle" to "Kindle"
+        "com.amazon.kindle" to "Kindle",
+        "com.google.android.apps.nbu.files" to "Files by Google",
+        "com.microsoft.office.officehubrow" to "Microsoft 365",
+        "com.infraware.polarisoffice5" to "Polaris Office",
+        "com.artifex.mupdf.viewer.app" to "MuPDF",
+        "com.mi.android.globalFileexplorer" to "Mi File Manager"
     )
 
     /** Well known study apps; shown as one-tap suggestions if installed. Unknown packages are simply never matched. */

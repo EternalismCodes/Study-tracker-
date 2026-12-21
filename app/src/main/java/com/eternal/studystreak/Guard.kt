@@ -14,7 +14,7 @@ sealed class GuardAction {
  * Needs the Accessibility Service (advanced mode) to see the screen and to show the overlay.
  */
 object Guard {
-    fun enabled(p: Prefs): Boolean = p.advanced && (p.guardYt || p.guardWeb)
+    fun enabled(p: Prefs): Boolean = p.trackingOn && p.advanced && (p.guardYt || p.guardWeb)
 
     /**
      * @param shorts the YouTube Shorts player is on screen
@@ -27,14 +27,14 @@ object Guard {
 
         if (pkg in Known.youtube && p.guardYt) {
             var nonStudy = false
-            if (shorts) {
+            val m = MediaState.playingVideo()
+            if (m != null) {
+                // a study video is never interrupted, whatever else the screen looks like
+                val r = Classifier.classify("${m.title} ${m.artist}", channel = m.artist)
+                if (counts(r, p)) return GuardAction.None
                 nonStudy = true
-            } else {
-                val m = MediaState.playingVideo()
-                if (m != null) {
-                    val r = Classifier.classify("${m.title} ${m.artist}", channel = m.artist)
-                    if (!counts(r, p)) nonStudy = true
-                }
+            } else if (shorts) {
+                nonStudy = true
             }
             if (!nonStudy) return GuardAction.None
             if (shorts && p.blockShorts) return GuardAction.Block("YouTube Shorts are blocked.")

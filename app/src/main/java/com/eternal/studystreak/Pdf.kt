@@ -32,6 +32,12 @@ data class PdfReport(val name: String, val result: Result, val snippet: String, 
 object PdfIndex {
     val status = MutableStateFlow("")
 
+    /** What the tracker last saw regarding an open PDF (shown in Sources to explain what is going on). */
+    val diag = MutableStateFlow("")
+    private val misses = ConcurrentHashMap<String, Long>()
+
+    fun isReading(): Boolean = inflight.isNotEmpty()
+
     private val recognizer by lazy {
         TextRecognition.getClient(DevanagariTextRecognizerOptions.Builder().build())
     }
@@ -123,15 +129,18 @@ object PdfIndex {
      * Verdict for the PDF title currently on screen, if that file was indexed. When the file is not
      * indexed yet but a PDF folder is set, it is located and indexed in the background for next time.
      */
-    fun lookup(ctx: Context, title: String): Result? {
-        val k = key(title)
-        if (k.isBlank()) return null
-        val hit = Store.db.pdfFind(k)
-        if (hit != null) {
+    fun lookup(ctx: Context, title: String): Result? = lookupAny(ctx, listOf(title))
+
+    /** Like [lookup] but tries every visible text, because the file name is not always the first one. */
+    fun lookupAny(ctx: Context, texts: List<String>): Result? {
+        val cands = texts.filter { it.length in 3..200 }.map { key(it) }.filter { it.isNotBlank() }.distinct().take(45)
+        if (cands.isEmpty()) return null
+        for (k in cands) {
+            val hit = Store.db.pdfFind(k) ?: continue
             val v = Verdict.valueOf(hit.first)
             return Result(v, hit.second, if (v == Verdict.STUDY) 92 else if (v == Verdict.NOT_STUDY) 8 else 50)
         }
-        if (Store.prefs.pdfFolder.isNotBlank() || Perms.allFiles(ctx)) indexInBackground(ctx.applicationContext, k)
+        if (Store.prefs.pdfFolder.isNotBlank() || Perms.allFiles(ctx)) indexInBackground(ctx.applicationContext, cands)
         return null
     }
 
@@ -202,17 +211,28 @@ object PdfIndex {
         return out
     }
 
-    private fun indexInBackground(ctx: Context, k: String) {
-        if (!inflight.add(k)) return
+    private fun indexInBackground(ctx: Context, cands: List<String>) {
+        val id = cands.take(3).joinToString("|")
+        val missAt = misses[id]
+        if (missAt != null && System.currentTimeMillis() - missAt < 3 * 60_000L) return
+        if (!inflight.add(id)) return
         Store.scope.launch {
             try {
                 val match = folderFiles(ctx).firstOrNull {
                     val fk = key(it.first)
-                    fk == k || (fk.length >= 6 && k.contains(fk))
+                    fk.isNotBlank() && cands.any { c -> c == fk || (fk.length >= 6 && c.contains(fk)) }
                 }
-                if (match != null) analyze(ctx, match.second, match.first)
+                if (match != null) {
+                    status.value = "Reading ${match.first.take(40)}..."
+                    analyze(ctx, match.second, match.first)
+                    status.value = "Checked ${match.first.take(40)}."
+                } else {
+                    misses[id] = System.currentTimeMillis()
+                }
+            } catch (e: Exception) {
+                misses[id] = System.currentTimeMillis()
             } finally {
-                inflight.remove(k)
+                inflight.remove(id)
             }
         }
     }

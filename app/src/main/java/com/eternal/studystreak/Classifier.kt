@@ -141,6 +141,14 @@ object Classifier {
         }
     }
 
+    /** Re-reads the learned words after the database was replaced (import). */
+    @Synchronized
+    fun reload() {
+        nb.clear()
+        cache.clear()
+        init(db)
+    }
+
     @Synchronized
     fun clearCache() {
         cache.clear()

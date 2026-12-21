@@ -38,20 +38,42 @@ object WindowState {
     @Volatile private var pkg: String = ""
     @Volatile private var title: String = ""
     @Volatile private var text: String = ""
+    @Volatile private var texts: List<String> = emptyList()
     @Volatile private var ts: Long = 0
 
-    fun set(p: String, t: String, body: String) {
+    fun set(p: String, t: String, body: String, all: List<String> = emptyList()) {
         pkg = p
         title = t
         text = body
+        texts = all
         ts = System.currentTimeMillis()
     }
+
+    /** Every short text that was visible, to find a file name that is not the first text. */
+    fun allTexts(p: String): List<String> = if (p == pkg) texts else emptyList()
 
     /** (title, text) if fresh for this package. */
     fun recent(p: String): Pair<String, String>? {
         if (p != pkg || System.currentTimeMillis() - ts > 30_000 || title.isBlank()) return null
         return title to text
     }
+}
+
+/** Apps that showed a ".pdf" file name in their title area, so any app can act as a PDF viewer. */
+object PdfSeen {
+    @Volatile private var pkg: String = ""
+    @Volatile private var ts: Long = 0
+
+    fun mark(p: String) {
+        pkg = p
+        ts = System.currentTimeMillis()
+    }
+
+    fun clear(p: String) {
+        if (p == pkg) ts = 0
+    }
+
+    fun recent(p: String?): Boolean = p != null && p == pkg && System.currentTimeMillis() - ts < 20 * 60_000L
 }
 
 /** Set by the Accessibility Service while the YouTube Shorts player is on screen. */
@@ -117,6 +139,10 @@ object Engine {
     suspend fun tick(ctx: Context, secs: Int) {
         val p = Store.prefs
         val db = Store.db
+        if (!p.trackingOn) {
+            live.value = Live()
+            return
+        }
         val now = System.currentTimeMillis()
         val power = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
 
@@ -143,19 +169,33 @@ object Engine {
         if (study == null && fgEff != null) {
             if (fgEff in p.studyApps) {
                 study = Hit("App", fgEff, label(ctx, fgEff), Result(Verdict.STUDY, "your list"))
-            } else if (fgEff in p.pdfViewers) {
+            } else if (fgEff in p.pdfViewers || PdfSeen.recent(fgEff)) {
                 val w = WindowState.recent(fgEff)
                 if (p.advanced && w != null) {
-                    val known = PdfIndex.lookup(ctx, w.first)
+                    val known = PdfIndex.lookupAny(ctx, WindowState.allTexts(fgEff) + w.first)
                     val r = known ?: Classifier.classify(w.first + " " + w.second, deep = true)
                     val h = Hit("PDF", fgEff, w.first.take(90), r)
                     if (known == null) Ask.maybe(ctx, h)
+                    PdfIndex.diag.value = "Open now: ${w.first.take(60)}. " + when {
+                        known != null -> "Known from its content: ${known.verdict.name.lowercase().replace('_', ' ')}."
+                        PdfIndex.isReading() -> "Reading the file to check it..."
+                        Store.prefs.pdfFolder.isBlank() && !Perms.allFiles(ctx) ->
+                            "Judged by name and visible text only. Turn on All files access to read the file itself."
+                        else -> "Judged by name and visible text; the file was not found on the phone yet."
+                    }
                     if (counts(r, p)) study = h else if (other == null) other = h
-                } else if (p.countUnverifiedPdf) {
-                    study = Hit(
-                        "PDF", fgEff, "PDF in ${label(ctx, fgEff)} (unverified)",
-                        Result(Verdict.STUDY, "unverified", 70)
-                    )
+                } else {
+                    PdfIndex.diag.value = if (!p.advanced) {
+                        "A PDF reader is open, but Advanced mode is off, so the file cannot be identified."
+                    } else {
+                        "A PDF reader is open, but its title could not be read. Check that the Accessibility service is on."
+                    }
+                    if (p.countUnverifiedPdf) {
+                        study = Hit(
+                            "PDF", fgEff, "PDF in ${label(ctx, fgEff)} (unverified)",
+                            Result(Verdict.STUDY, "unverified", 70)
+                        )
+                    }
                 }
             } else if (p.advanced && fgEff in Known.webApps) {
                 val w = WindowState.recent(fgEff)

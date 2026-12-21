@@ -1,6 +1,10 @@
 package com.eternal.studystreak
 
+import android.content.ContentValues
 import android.content.Context
+import android.database.Cursor
+import org.json.JSONArray
+import org.json.JSONObject
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
@@ -74,6 +78,63 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "study.db", null, 4) {
                 }
             }
             createSegTable(d)
+        }
+    }
+
+    // ---- backup ------------------------------------------------------------
+
+    @Synchronized
+    fun dump(): JSONObject {
+        val out = JSONObject()
+        for (t in BACKUP_TABLES) {
+            val arr = JSONArray()
+            readableDatabase.rawQuery("SELECT * FROM $t", null).use { c ->
+                val names = c.columnNames
+                while (c.moveToNext()) {
+                    val row = JSONObject()
+                    for (i in names.indices) {
+                        when (c.getType(i)) {
+                            Cursor.FIELD_TYPE_INTEGER -> row.put(names[i], c.getLong(i))
+                            Cursor.FIELD_TYPE_FLOAT -> row.put(names[i], c.getDouble(i))
+                            Cursor.FIELD_TYPE_STRING -> row.put(names[i], c.getString(i))
+                            else -> {}
+                        }
+                    }
+                    arr.put(row)
+                }
+            }
+            out.put(t, arr)
+        }
+        return out
+    }
+
+    /** Replaces the data in every backup table with the given dump (all or nothing). */
+    @Synchronized
+    fun restore(j: JSONObject) {
+        val d = writableDatabase
+        d.beginTransaction()
+        try {
+            for (t in BACKUP_TABLES) {
+                val arr = j.optJSONArray(t) ?: continue
+                d.execSQL("DELETE FROM $t")
+                for (i in 0 until arr.length()) {
+                    val row = arr.getJSONObject(i)
+                    val cv = ContentValues()
+                    for (k in row.keys()) {
+                        when (val v = row.get(k)) {
+                            is Int -> cv.put(k, v.toLong())
+                            is Long -> cv.put(k, v)
+                            is Double -> cv.put(k, v)
+                            is String -> cv.put(k, v)
+                            else -> {}
+                        }
+                    }
+                    d.insertWithOnConflict(t, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+                }
+            }
+            d.setTransactionSuccessful()
+        } finally {
+            d.endTransaction()
         }
     }
 
@@ -344,5 +405,9 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "study.db", null, 4) {
         readableDatabase.rawQuery("SELECT COUNT(*) FROM pdf", null).use { c ->
             return if (c.moveToFirst()) c.getInt(0) else 0
         }
+    }
+
+    companion object {
+        private val BACKUP_TABLES = listOf("daily", "log", "nb", "override", "pdf", "usage", "chan", "seg")
     }
 }

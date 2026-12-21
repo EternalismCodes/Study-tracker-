@@ -221,6 +221,24 @@ fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String
             }
         }
 
+        if (!p.trackingOn) {
+            item {
+                val ctx = LocalContext.current
+                Pop(Modifier.fillMaxWidth().appear(0), color = C.Soft) {
+                    Text("Everything is turned off", fontWeight = FontWeight.ExtraBold)
+                    Text("Nothing is tracked, read or shown right now.", fontSize = 13.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = {
+                            p.trackingOn = true
+                            TrackerService.start(ctx)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = C.Purple, contentColor = Color.White)
+                    ) { Text("Turn it back on") }
+                }
+            }
+        }
+
         items(asks.take(3), key = { it.id }) { q -> AskCard(q) }
 
         if (missing.isNotEmpty()) {
@@ -600,6 +618,7 @@ fun SourcesScreen(tick: Long) {
     var pdfs by remember(tick) { mutableStateOf(p.pdfViewers) }
     var query by remember { mutableStateOf("") }
     val pdfStatus by PdfIndex.status.collectAsState()
+    val pdfDiag by PdfIndex.diag.collectAsState()
     val pdfCount = remember(tick) { Store.db.pdfCount() }
     val allFilesOk = remember(tick, resumeCounter.intValue) { Perms.allFiles(ctx) }
     var checking by remember { mutableStateOf(false) }
@@ -680,6 +699,10 @@ fun SourcesScreen(tick: Long) {
                     fontWeight = FontWeight.Bold, fontSize = 13.sp
                 )
                 if (pdfStatus.isNotBlank()) Text(pdfStatus, fontSize = 12.sp, color = C.Purple)
+                if (pdfDiag.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text("Last PDF seen: $pdfDiag", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
                 if (checking) Text("Reading the PDF...", fontSize = 12.sp, color = C.Purple)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -893,6 +916,15 @@ fun SettingsScreen(resumes: Int) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val p = Store.prefs
+    var trackingOn by remember { mutableStateOf(p.trackingOn) }
+    var dataMsg by remember { mutableStateOf("") }
+    var pendingImport by remember { mutableStateOf<Uri?>(null) }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+        if (uri != null) scope.launch { dataMsg = withContext(Dispatchers.IO) { DataIO.export(ctx, uri) } }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) pendingImport = uri
+    }
     var goal by remember { mutableFloatStateOf(p.goalMin.toFloat()) }
     var goalCommitted by remember { mutableIntStateOf(p.goalMin) }
     var goalLocked by remember { mutableStateOf(!p.canLowerGoal) }
@@ -922,6 +954,21 @@ fun SettingsScreen(resumes: Int) {
     val acc = remember(resumes) { Perms.accessibility(ctx) }
     val batt = remember(resumes) { Perms.battery(ctx) }
     val paused = p.guardPausedUntil > System.currentTimeMillis()
+
+    pendingImport?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            title = { Text("Import this backup?") },
+            text = { Text("This replaces the history, streaks and settings on this phone with the ones in the file.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingImport = null
+                    scope.launch { dataMsg = withContext(Dispatchers.IO) { DataIO.import(ctx, uri) } }
+                }) { Text("Replace my data") }
+            },
+            dismissButton = { TextButton(onClick = { pendingImport = null }) { Text("Cancel") } }
+        )
+    }
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -1241,6 +1288,64 @@ fun SettingsScreen(resumes: Int) {
                     label = { Text("Not-study words (e.g. vlog, gameplay)") },
                     modifier = Modifier.fillMaxWidth()
                 )
+            }
+        }
+
+        item {
+            Pop(Modifier.fillMaxWidth().appear(7)) {
+                SectionTitle(Icons.Rounded.FolderOpen, "Your data")
+                Text(
+                    "Save your history, streaks, learned words and settings to a file, or load them back, for example after " +
+                        "reinstalling. Your API key is never included.",
+                    fontSize = 12.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { exportLauncher.launch("studystreak-backup-${LocalDate.now()}.json") },
+                        colors = ButtonDefaults.buttonColors(containerColor = C.Purple, contentColor = Color.White)
+                    ) { Text("Export") }
+                    Button(
+                        onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        colors = ButtonDefaults.buttonColors(containerColor = C.Ink, contentColor = Color.White)
+                    ) { Text("Import") }
+                }
+                if (dataMsg.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(dataMsg, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = C.Purple)
+                }
+            }
+        }
+
+        item {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Privacy switch", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                    Text(
+                        if (trackingOn) "Stops tracking, screen reading and overlays until you turn it on again."
+                        else "Everything is off. Nothing is tracked, read or shown.",
+                        fontSize = 11.sp
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                TextButton(onClick = {
+                    if (trackingOn) {
+                        p.trackingOn = false
+                        TrackerService.stop(ctx)
+                        MediaState.clear()
+                        Engine.live.value = Live()
+                    } else {
+                        p.trackingOn = true
+                        TrackerService.start(ctx)
+                    }
+                    trackingOn = p.trackingOn
+                }) {
+                    Text(if (trackingOn) "Turn off everything" else "Turn back on", color = C.Pink, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                }
             }
         }
 

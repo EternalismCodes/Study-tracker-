@@ -2,6 +2,8 @@ package com.eternal.studystreak
 
 import android.content.Context
 import android.content.SharedPreferences
+import org.json.JSONArray
+import org.json.JSONObject
 
 class Prefs(c: Context) {
     private val sp = c.getSharedPreferences("studystreak", Context.MODE_PRIVATE)
@@ -9,6 +11,51 @@ class Prefs(c: Context) {
     private fun edit(f: SharedPreferences.Editor.() -> Unit) {
         val e = sp.edit()
         e.f()
+        e.apply()
+        Store.bump()
+    }
+
+    /** Master switch: when false nothing is tracked, read or shown. */
+    var trackingOn: Boolean
+        get() = sp.getBoolean("trackingOn", true)
+        set(v) = edit { putBoolean("trackingOn", v) }
+
+    fun exportAll(): JSONObject {
+        val o = JSONObject()
+        for ((k, v) in sp.all) {
+            if (k in BACKUP_SKIP) continue
+            val e = JSONObject()
+            when (v) {
+                is Boolean -> e.put("t", "b").put("v", v)
+                is Int -> e.put("t", "i").put("v", v)
+                is Long -> e.put("t", "l").put("v", v)
+                is Float -> e.put("t", "f").put("v", v.toDouble())
+                is String -> e.put("t", "s").put("v", v)
+                is Set<*> -> e.put("t", "set").put("v", JSONArray(v.map { it.toString() }))
+                else -> continue
+            }
+            o.put(k, e)
+        }
+        return o
+    }
+
+    fun importAll(o: JSONObject) {
+        val e = sp.edit()
+        for (k in o.keys()) {
+            if (k in BACKUP_SKIP) continue
+            val x = o.optJSONObject(k) ?: continue
+            when (x.optString("t")) {
+                "b" -> e.putBoolean(k, x.getBoolean("v"))
+                "i" -> e.putInt(k, x.getInt("v"))
+                "l" -> e.putLong(k, x.getLong("v"))
+                "f" -> e.putFloat(k, x.getDouble("v").toFloat())
+                "s" -> e.putString(k, x.getString("v"))
+                "set" -> {
+                    val a = x.getJSONArray("v")
+                    e.putStringSet(k, (0 until a.length()).map { a.getString(it) }.toSet())
+                }
+            }
+        }
         e.apply()
         Store.bump()
     }
@@ -147,4 +194,9 @@ class Prefs(c: Context) {
     var customOther: String
         get() = sp.getString("customOther", "") ?: ""
         set(v) = edit { putString("customOther", v) }
+
+    companion object {
+        /** Never exported: secrets and things tied to this install. */
+        private val BACKUP_SKIP = setOf("apiKey", "pdfFolder", "guardPausedUntil", "trackingOn")
+    }
 }

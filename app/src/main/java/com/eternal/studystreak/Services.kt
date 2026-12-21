@@ -125,7 +125,16 @@ class TrackerService : Service() {
         private const val NOTIF_ID = 1
         private const val TICK_MS = 15_000L
 
+        fun stop(c: Context) {
+            try {
+                c.stopService(Intent(c, TrackerService::class.java))
+            } catch (e: Exception) {
+                // already stopped
+            }
+        }
+
         fun start(c: Context) {
+            if (!Store.prefs.trackingOn) return
             try {
                 ContextCompat.startForegroundService(c, Intent(c, TrackerService::class.java))
             } catch (e: Exception) {
@@ -206,6 +215,10 @@ class MediaListener : NotificationListenerService() {
     }
 
     private fun push(c: MediaController) {
+        if (!Store.prefs.trackingOn) {
+            MediaState.clear()
+            return
+        }
         val md = c.metadata
         val title = md?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: ""
         val artist = md?.getString(MediaMetadata.METADATA_KEY_ARTIST)
@@ -231,6 +244,7 @@ class StudyAccessibilityService : AccessibilityService() {
 
     private var pill: TextView? = null
     private var pillLeft = 0
+    private var nextPillAt = 0L
     private var pillLabel = ""
     private var blockView: View? = null
 
@@ -265,17 +279,24 @@ class StudyAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val ev = event ?: return
         val p = Store.prefs
+        if (!p.trackingOn) {
+            handler.post {
+                hidePill()
+                hideBlock()
+            }
+            return
+        }
         if (!p.advanced) return
         val pkg = ev.packageName?.toString() ?: return
         if (pkg == packageName) return
         val guardOn = Guard.enabled(p)
-        val watched = pkg in p.pdfViewers || pkg in Known.webApps || pkg in Known.youtube
-        if (!watched) {
-            if (guardOn && ev.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-                handler.post { hidePill() }
-            }
-            return
-        }
+        val isPdfApp = pkg in p.pdfViewers || PdfSeen.recent(pkg)
+        val watched = isPdfApp || pkg in Known.webApps || pkg in Known.youtube
+        // any other app is only peeked at when its window changes, to notice a ".pdf" file name
+        val probe = !watched && ev.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            pkg != "com.android.systemui"
+        if (!watched && !probe) return
+        if (!watched && guardOn) handler.post { hidePill() }
         val now = SystemClock.elapsedRealtime()
         if (now - last < 1200) return
         last = now
@@ -286,23 +307,32 @@ class StudyAccessibilityService : AccessibilityService() {
             visited = 0
             collect(root, texts, ids, 0)
 
+            if (probe) {
+                val t = texts.take(8).firstOrNull { it.contains(".pdf", ignoreCase = true) } ?: return
+                PdfSeen.mark(pkg)
+                WindowState.set(pkg, t, texts.take(25).joinToString(" ").take(300), texts.toList())
+                return
+            }
+
             var shorts = false
             if (pkg in Known.youtube) {
-                // heuristic: the Shorts player uses view ids containing "reel" or "shorts"
-                shorts = ids.any { it.contains("reel", ignoreCase = true) || it.contains("shorts", ignoreCase = true) }
+                // the Shorts player has its own view ids; plain "reel"/"shorts" also appears in normal watch pages
+                val markers = listOf("reel_player", "reel_watch", "shorts_player", "reel_recycler")
+                shorts = ids.any { id -> markers.any { id.contains(it, ignoreCase = true) } }
                 if (shorts) ShortsState.mark()
             }
 
             var page: Pair<String, String>? = null
-            if ((pkg in p.pdfViewers || pkg in Known.webApps) && texts.isNotEmpty()) {
-                val title = if (pkg in p.pdfViewers) {
-                    texts.firstOrNull { it.contains(".pdf", ignoreCase = true) } ?: texts.first()
+            if ((isPdfApp || pkg in Known.webApps) && texts.isNotEmpty()) {
+                val pdfName = texts.take(10).firstOrNull { it.contains(".pdf", ignoreCase = true) }
+                if (isPdfApp && pkg !in p.pdfViewers && pdfName == null) {
+                    PdfSeen.clear(pkg) // left the PDF
                 } else {
-                    texts.first()
+                    val title = if (isPdfApp) pdfName ?: texts.first() else texts.first()
+                    val body = texts.take(25).joinToString(" ").take(300)
+                    WindowState.set(pkg, title, body, texts.toList())
+                    page = title to body
                 }
-                val body = texts.take(25).joinToString(" ").take(300)
-                WindowState.set(pkg, title, body)
-                page = title to body
             }
 
             lastPkg = pkg
@@ -322,8 +352,21 @@ class StudyAccessibilityService : AccessibilityService() {
             val action = Guard.evaluate(pkg, shorts, page)
             handler.post {
                 when (action) {
-                    is GuardAction.None -> hidePill()
-                    is GuardAction.Budget -> showPill(action.leftSec, action.label)
+                    is GuardAction.None -> {
+                        hidePill()
+                        nextPillAt = 0L
+                    }
+                    is GuardAction.Budget -> {
+                        // not a permanent banner: a few seconds when non-study viewing starts, every 3 minutes,
+                        // and for the last minute
+                        val now = SystemClock.elapsedRealtime()
+                        if (pill != null) {
+                            pillLeft = action.leftSec
+                        } else if (action.leftSec <= 60 || now >= nextPillAt) {
+                            nextPillAt = now + 180_000L
+                            showPill(action.leftSec, action.label)
+                        }
+                    }
                     is GuardAction.Block -> showBlock(action.reason)
                 }
             }
@@ -377,13 +420,17 @@ class StudyAccessibilityService : AccessibilityService() {
             wm.addView(tv, lp)
             pill = tv
             handler.postDelayed(pillTick, 1000)
+            handler.postDelayed(pillAutoHide, 8000)
         } catch (e: Exception) {
             pill = null
         }
     }
 
+    private val pillAutoHide = Runnable { if (pillLeft > 60) hidePill() }
+
     private fun hidePill() {
         handler.removeCallbacks(pillTick)
+        handler.removeCallbacks(pillAutoHide)
         pill?.let {
             try {
                 wm.removeView(it)
