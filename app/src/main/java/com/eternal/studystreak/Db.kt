@@ -220,6 +220,32 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "study.db", null, 5) {
 
     // ---- study segments (for insights) ------------------------------------
 
+    /** One-time repair: moves time that build 10 filed under a shifted day back to its calendar day. */
+    @Synchronized
+    fun repairDayKeys(goalMin: Int) {
+        val d = writableDatabase
+        val zone = java.time.ZoneId.systemDefault()
+        val moves = ArrayList<Triple<Long, String, String>>()
+        d.rawQuery("SELECT id, day, start_ms, end_ms FROM seg", null).use { c ->
+            while (c.moveToNext()) {
+                val cal = java.time.Instant.ofEpochMilli(c.getLong(2)).atZone(zone).toLocalDate().toString()
+                if (cal != c.getString(1)) {
+                    val sec = ((c.getLong(3) - c.getLong(2)) / 1000L).coerceAtLeast(0)
+                    moves.add(Triple(sec, c.getString(1), cal))
+                    d.execSQL("UPDATE seg SET day = ? WHERE id = ?", arrayOf<Any>(cal, c.getLong(0)))
+                }
+            }
+        }
+        val touched = HashSet<String>()
+        for ((sec, from, to) in moves) {
+            d.execSQL("INSERT OR IGNORE INTO daily(day, study_sec, other_sec) VALUES(?, 0, 0)", arrayOf<Any>(to))
+            d.execSQL("UPDATE daily SET study_sec = MAX(study_sec - ?, 0) WHERE day = ?", arrayOf<Any>(sec, from))
+            d.execSQL("UPDATE daily SET study_sec = study_sec + ? WHERE day = ?", arrayOf<Any>(sec, to))
+            touched.add(from); touched.add(to)
+        }
+        for (day in touched) refreshHit(day, goalMin)
+    }
+
     /** Earliest recorded study start, or null when nothing is recorded. */
     @Synchronized
     fun firstStudyMs(): Long? = readableDatabase.rawQuery("SELECT MIN(start_ms) FROM seg", null).use {

@@ -319,16 +319,16 @@ fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                val hoursIn = Day.hoursIn()
+                val inWindow = Day.countsNow()
                 val (msg, icon, tint) = when {
                     s.todayState == DayState.COUNTED ->
                         Triple("Goal reached in the first 12 hours of your day. Today counts toward your streak.", Icons.Rounded.CheckCircle, C.Purple)
                     s.todayState == DayState.SAVED ->
                         Triple("Goal reached in the second half of your day. Your streak is saved, but today adds no day.", Icons.Rounded.Shield, C.Orange)
-                    hoursIn < 12.0 ->
-                        Triple("Reach your goal before ${java.time.LocalTime.ofSecondOfDay(((Day.offsetMin() + 720) % 1440) * 60L).toString()} to grow the streak. After that it only saves it.", Icons.Rounded.Timer, C.Ink)
+                    inWindow ->
+                        Triple("Reach your goal before ${Day.windowEnd()} to grow the streak. From then until ${Day.label()} it only saves it.", Icons.Rounded.Timer, C.Ink)
                     else ->
-                        Triple("Past the halfway point of your day: reaching your goal now saves your streak but adds no day.", Icons.Rounded.Timer, C.Ink)
+                        Triple("Reaching your goal now only saves your streak. The next streak window opens at ${Day.label()}.", Icons.Rounded.Timer, C.Ink)
                 }
                 Row(verticalAlignment = Alignment.Top) {
                     Ic(icon, tint, 22.dp)
@@ -993,7 +993,7 @@ fun SettingsScreen(resumes: Int) {
                 Text("${goal.toInt()} minutes of studying a day", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 Text(
                     "Raise it any time. Lowering it works once per day. A day counts toward the streak when you reach " +
-                        "the goal within 12 hours of your day start, and only saves the streak when you reach it in the next 12 hours.",
+                        "the goal in the 12 hours after your streak start time, and only saves the streak when you reach it in the other 12 hours.",
                     fontSize = 12.sp
                 )
                 val lo = if (goalLocked) goalCommitted.toFloat() else 10f
@@ -1027,10 +1027,10 @@ fun SettingsScreen(resumes: Int) {
                 if (goalMsg.isNotBlank()) Text(goalMsg, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = C.Pink)
                 Spacer(Modifier.height(10.dp))
                 var startMin by remember { mutableIntStateOf(Day.offsetMin()) }
-                Text("Your day starts at %02d:%02d".format(startMin / 60, startMin % 60), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text("Your streak window starts at %02d:%02d".format(startMin / 60, startMin % 60), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "Learned from the first time you studied, so afternoon studiers are not penalised. " +
-                        "Changes apply from the next day boundary.",
+                    "Only the streak uses this: goals reached in the 12 hours after it grow the streak, the other 12 hours only save it. " +
+                        "Your study time still resets at midnight.",
                     fontSize = 12.sp
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

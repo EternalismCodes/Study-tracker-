@@ -77,6 +77,10 @@ class Prefs(c: Context) {
         get() = sp.getInt("goalMin", 60)
         set(v) = edit { putInt("goalMin", v) }
 
+    var dayFixDone: Boolean
+        get() = sp.getBoolean("dayFixDone", false)
+        set(v) = edit { putBoolean("dayFixDone", v) }
+
     /** Minute of the clock day at which your streak day begins; -1 = not learned yet. */
     var dayStartMin: Int
         get() = sp.getInt("dayStartMin", -1)

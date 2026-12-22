@@ -39,12 +39,11 @@ private val LEVELS = listOf(
 const val XP_PER_LEVEL = 300
 
 /**
- * Your streak day starts at the time of day you first studied (adjustable in Settings), not at midnight.
- * The first 12 hours of it count; the remaining 12 only save the streak.
+ * Daily totals reset at midnight, as usual. Only the streak rule uses a personal anchor: the time of day you
+ * first studied (adjustable in Settings). A goal reached within 12 hours after that time of day counts toward
+ * the streak; reached in the other 12 hours it only saves it.
  */
 object Day {
-    private const val HALF_MS = 12L * 3600_000L
-
     fun offsetMin(): Int {
         val p = Store.prefs
         val v = p.dayStartMin
@@ -55,19 +54,22 @@ object Day {
         return m
     }
 
-    /** Streak-day date that a moment belongs to. */
-    fun dateOf(ms: Long): LocalDate =
-        Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDateTime()
-            .minusMinutes(offsetMin().toLong()).toLocalDate()
+    fun dateOf(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
 
-    fun today(): LocalDate = dateOf(System.currentTimeMillis())
+    fun today(): LocalDate = LocalDate.now()
 
-    fun startMs(d: LocalDate): Long =
-        d.atStartOfDay(ZoneId.systemDefault()).plusMinutes(offsetMin().toLong()).toInstant().toEpochMilli()
+    private fun relMin(ms: Long): Int {
+        val t = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
+        return ((t.hour * 60 + t.minute - offsetMin()) % 1440 + 1440) % 1440
+    }
 
-    fun hoursIn(): Double = (System.currentTimeMillis() - startMs(today())) / 3600_000.0
+    /** True when a goal reached at this moment counts toward the streak. */
+    fun counts(ms: Long): Boolean = relMin(ms) < 720
 
-    fun halfMs() = HALF_MS
+    fun countsNow(): Boolean = counts(System.currentTimeMillis())
+
+    /** Clock time at which the counting window ends. */
+    fun windowEnd(): String { val m = (offsetMin() + 720) % 1440; return "%02d:%02d".format(m / 60, m % 60) }
 
     fun label(): String { val m = offsetMin(); return "%02d:%02d".format(m / 60, m % 60) }
 }
@@ -77,7 +79,7 @@ private fun stateOf(r: DayRow?, goalMin: Int, date: LocalDate): DayState {
     val goal = max(goalMin, 1)
     if (r.studySec < goal * 60) return DayState.NONE
     if (r.hitMs <= 0L) return DayState.COUNTED // older data without a timestamp
-    return if (r.hitMs < Day.startMs(date) + Day.halfMs()) DayState.COUNTED else DayState.SAVED
+    return if (Day.counts(r.hitMs)) DayState.COUNTED else DayState.SAVED
 }
 
 fun computeStats(days: Map<String, DayRow>, currentGoal: Int): Stats {

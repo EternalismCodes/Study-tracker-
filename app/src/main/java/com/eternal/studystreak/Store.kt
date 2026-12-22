@@ -33,6 +33,10 @@ object Store {
         prefs = Prefs(app)
         Classifier.init(db)
         Known.firstRun(app, prefs)
+        if (!prefs.dayFixDone) {
+            try { db.repairDayKeys(prefs.goalMin) } catch (e: Exception) { /* best effort */ }
+            prefs.dayFixDone = true
+        }
     }
 
     fun bump() {
