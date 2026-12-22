@@ -417,7 +417,7 @@ class StudyAccessibilityService : AccessibilityService() {
         val now = SystemClock.elapsedRealtime()
         if (isFun) {
             // whole app counts as entertainment: nothing to read, just check the budget now and then
-            if (now - lastFun < 3000) return
+            if (now - lastFun < (if (armed(pkg)) 350L else 3000L)) return
             lastFun = now
             lastPkg = pkg
             lastShorts = false
@@ -425,7 +425,7 @@ class StudyAccessibilityService : AccessibilityService() {
             evaluate()
             return
         }
-        if (now - last < (if (pkg in Known.youtube) 2000 else 1500)) return
+        if (now - last < (if (armed(pkg)) 250L else if (pkg in Known.youtube) 2000L else 1500L)) return
         last = now
         try {
             val root = rootInActiveWindow ?: return
@@ -476,6 +476,11 @@ class StudyAccessibilityService : AccessibilityService() {
 
     private var winCls = ""
 
+    // After a block, this app is watched closely so the next Short or video is stopped almost at once
+    private var armedPkg = ""
+    private var armedUntil = 0L
+    private fun armed(pkg: String) = pkg == armedPkg && SystemClock.elapsedRealtime() < armedUntil
+
     private fun evaluate() {
         val pkg = lastPkg
         val shorts = lastShorts || ShortsState.active(pkg)
@@ -495,7 +500,11 @@ class StudyAccessibilityService : AccessibilityService() {
                             showPill(action.leftSec, action.label)
                         }
                     }
-                    is GuardAction.Block -> onBlock(action.reason)
+                    is GuardAction.Block -> {
+                        armedPkg = pkg
+                        armedUntil = SystemClock.elapsedRealtime() + 90_000L
+                        onBlock(pkg, action.reason)
+                    }
                 }
             }
         }
@@ -599,19 +608,56 @@ class StudyAccessibilityService : AccessibilityService() {
     }
 
     /** Over the limit: pause the video, step back once, and tell the user. Never sends them home. */
-    private fun onBlock(reason: String) {
-        MediaControl.pause(lastPkg)
+    private fun onBlock(pkg: String, reason: String) {
+        MediaControl.pause(pkg)
+        // the answer can arrive after you have already switched apps: never touch another app
+        if (frontPkg() != pkg) {
+            hideBlock()
+            return
+        }
         val now = SystemClock.elapsedRealtime()
-        if (now - lastBlockAt < 12_000L) return
+        if (now - lastBlockAt < 2_500L) return
         lastBlockAt = now
-        performGlobalAction(GLOBAL_ACTION_BACK)
+        closeOffender(pkg, 0)
         showBlock(reason)
     }
 
-    private fun closeIt() {
+    private fun frontPkg(): String? = try {
+        rootInActiveWindow?.packageName?.toString()
+    } catch (e: Exception) {
+        null
+    }
+
+    /** True while the blocked content is still on screen (comments or a menu may have been covering it). */
+    private fun stillOffending(pkg: String): Boolean {
+        val root = try { rootInActiveWindow } catch (e: Exception) { null } ?: return false
+        if (pkg in Known.entertainment) return true
+        val texts = ArrayList<String>()
+        val ids = ArrayList<String>()
+        visited = 0
+        collect(root, texts, ids, 0)
+        val markers = listOf("reel_player", "reel_watch", "shorts_player", "reel_recycler")
+        if (ids.any { id -> markers.any { id.contains(it, ignoreCase = true) } }) return true
+        val m = MediaState.playingVideo()
+        if (m != null && m.pkg == pkg) {
+            val r = Classifier.classify("${m.title} ${m.artist}", channel = m.artist)
+            return !counts(r, Store.prefs)
+        }
+        return false
+    }
+
+    /** BACK, then check again: a first BACK may only close the comments. Stops the moment you are in another app. */
+    private fun closeOffender(pkg: String, attempt: Int) {
+        if (frontPkg() != pkg) return
+        if (attempt > 0 && !stillOffending(pkg)) return
         performGlobalAction(GLOBAL_ACTION_BACK)
-        handler.postDelayed({ performGlobalAction(GLOBAL_ACTION_BACK) }, 450)
+        if (attempt < 3) handler.postDelayed({ closeOffender(pkg, attempt + 1) }, 380)
+    }
+
+    private fun closeIt() {
+        val pkg = lastPkg
         hideBlock()
+        closeOffender(pkg, 0)
     }
 
     private val blockAutoHide = Runnable { hideBlock() }
