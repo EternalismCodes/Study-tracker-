@@ -446,8 +446,7 @@ class StudyAccessibilityService : AccessibilityService() {
             var shorts = false
             if (pkg in Known.youtube) {
                 // the Shorts player has its own view ids; plain "reel"/"shorts" also appears in normal watch pages
-                val markers = listOf("reel_player", "reel_watch", "shorts_player", "reel_recycler")
-                shorts = ids.any { id -> markers.any { id.contains(it, ignoreCase = true) } }
+                shorts = isShortsScreen(ids)
                 if (shorts) ShortsState.mark(pkg)
             }
 
@@ -476,6 +475,13 @@ class StudyAccessibilityService : AccessibilityService() {
 
     private var winCls = ""
 
+    /** The full-screen Shorts player. A Shorts shelf on the home feed has only a few "reel" ids, so it does not count. */
+    private fun isShortsScreen(ids: List<String>): Boolean {
+        val strict = listOf("reel_player", "reel_watch", "shorts_player")
+        if (ids.any { id -> strict.any { id.contains(it, ignoreCase = true) } }) return true
+        return ids.count { it.contains("reel_", ignoreCase = true) || it.contains("shorts_", ignoreCase = true) } >= 5
+    }
+
     // After a block, this app is watched closely so the next Short or video is stopped almost at once
     private var armedPkg = ""
     private var armedUntil = 0L
@@ -483,7 +489,7 @@ class StudyAccessibilityService : AccessibilityService() {
 
     private fun evaluate() {
         val pkg = lastPkg
-        val shorts = lastShorts || ShortsState.active(pkg)
+        val shorts = lastShorts
         val page = lastPage
         Store.scope.launch {
             val action = Guard.evaluate(pkg, shorts, page)
@@ -636,8 +642,7 @@ class StudyAccessibilityService : AccessibilityService() {
         val ids = ArrayList<String>()
         visited = 0
         collect(root, texts, ids, 0)
-        val markers = listOf("reel_player", "reel_watch", "shorts_player", "reel_recycler")
-        if (ids.any { id -> markers.any { id.contains(it, ignoreCase = true) } }) return true
+        if (isShortsScreen(ids)) return true
         val m = MediaState.playingVideo()
         if (m != null && m.pkg == pkg) {
             val r = Classifier.classify("${m.title} ${m.artist}", channel = m.artist)
