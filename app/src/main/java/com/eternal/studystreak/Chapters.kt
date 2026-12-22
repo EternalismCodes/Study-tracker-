@@ -197,6 +197,68 @@ object Chapters {
 
     // ---------------------------------------------------------------- entry points
 
+    // ---------------------------------------------------------------- NCERT file codes (jesc101.pdf)
+
+    private val ncertCode = Regex("(?<![a-z0-9])([f-l])e(sc|ph|ch|bo|mh)([1-3])(\\d{2})(?![0-9])")
+    private val part1Count = mapOf("11Physics" to 8, "11Chemistry" to 7, "12Physics" to 8, "12Chemistry" to 5, "12Maths" to 6)
+
+    /** NCERT's own file names: class letter (f=6 ... l=12), "e", subject, book part, two-digit chapter. */
+    private fun fromCode(name: String): ChapTag? {
+        val m = ncertCode.find(name.lowercase()) ?: return null
+        val cls = m.groupValues[1][0] - 'a' + 1
+        val sub = m.groupValues[2]
+        val part = m.groupValues[3].toInt()
+        var no = m.groupValues[4].toInt()
+        val subject = when {
+            cls <= 10 && sub == "sc" -> "Science"
+            cls <= 10 && sub == "mh" -> "Maths"
+            cls >= 11 && sub == "ph" -> "Physics"
+            cls >= 11 && sub == "ch" -> "Chemistry"
+            cls >= 11 && sub == "bo" -> "Biology"
+            cls >= 11 && sub == "mh" -> "Maths"
+            else -> return null
+        }
+        if (part == 2) no += part1Count["$cls$subject"] ?: 0
+        val ch = Ncert.forClass(cls).firstOrNull {
+            it.no == no && (if (subject == "Science") it.subject != "Maths" else it.subject == subject)
+        } ?: return null
+        return ChapTag(ch.cls, ch.subject, ch.name, 90, "code")
+    }
+
+    private val pdfSeenAt = ConcurrentHashMap<String, Long>()
+
+    /** A PDF being read: its file name, plus whatever text is visible on the page right now. */
+    fun notePdf(name: String, visible: String) {
+        if (name.isBlank()) return
+        ensureLoaded()
+        val key = keyOf(name)
+        if (key.length < 3) return
+        val have = tags[key]
+        if (have != null && have.matched) {
+            now.value = have.display()
+            return
+        }
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - (pdfSeenAt[key] ?: 0L) < 45_000L) return
+        pdfSeenAt[key] = nowMs
+        val coded = fromCode(name)
+        if (coded != null) {
+            put(key, coded)
+            now.value = coded.display()
+            return
+        }
+        val cls = Store.prefs.myClass
+        val text = "$name ${visible.take(500)}"
+        val (tag, conf) = local(text, cls)
+        if (tag != null) {
+            put(key, tag)
+            now.value = tag.display()
+            return
+        }
+        now.value = ""
+        if (aiReady() && wantsAi(false, conf) && queue.trySend(Job(key, text, cls)).isSuccess) startWorker()
+    }
+
     /** Called by the engine for every study label. Cheap: keyword match once per title, AI queued only if needed. */
     fun note(label: String, kind: String, extra: String = "") {
         if (kind == "App" || label.isBlank()) return
@@ -214,6 +276,7 @@ object Chapters {
         }
         val cls = Store.prefs.myClass
         val text = "$label $extra"
+        fromCode(label)?.let { put(key, it); now.value = it.display(); return }
         val (tag, conf) = local(text, cls)
         if (tag != null) put(key, tag)
         now.value = tag?.display() ?: ""
@@ -225,6 +288,7 @@ object Chapters {
         val key = keyOf(name)
         if (key.length < 4) return
         ensureLoaded()
+        fromCode(name)?.let { put(key, it); return }
         val cls = Store.prefs.myClass
         val full = "$name ${text.take(600)}"
         val (tag, conf) = local(full, cls)

@@ -215,6 +215,9 @@ object Engine {
                     val known = PdfIndex.lookupAny(ctx, WindowState.allTexts(fgEff) + w.first)
                     val r = known ?: Classifier.classify(w.first + " " + w.second, deep = true)
                     val h = Hit("PDF", fgEff, w.first.take(90), r)
+                    if (r.verdict != Verdict.NOT_STUDY) {
+                        Chapters.notePdf(w.first, WindowState.allTexts(fgEff).joinToString(" "))
+                    }
                     if (known == null) Ask.maybe(ctx, h)
                     PdfIndex.diag.value = "Open now: ${w.first.take(60)}. " + when {
                         known != null -> "Known from its content: ${known.verdict.name.lowercase().replace('_', ' ')}."
