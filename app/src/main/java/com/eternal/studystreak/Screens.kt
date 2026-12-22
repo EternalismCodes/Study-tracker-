@@ -318,16 +318,16 @@ fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                val hourNow = java.time.LocalTime.now().hour
+                val hoursIn = Day.hoursIn()
                 val (msg, icon, tint) = when {
                     s.todayState == DayState.COUNTED ->
-                        Triple("Goal reached before noon. Today counts toward your streak.", Icons.Rounded.CheckCircle, C.Purple)
+                        Triple("Goal reached in the first 12 hours of your day. Today counts toward your streak.", Icons.Rounded.CheckCircle, C.Purple)
                     s.todayState == DayState.SAVED ->
-                        Triple("Goal reached after noon. Your streak is saved, but today adds no day to it.", Icons.Rounded.Shield, C.Orange)
-                    hourNow < COUNT_BEFORE_HOUR ->
-                        Triple("Reach your goal before 12:00 to grow the streak. Until midnight it only saves it.", Icons.Rounded.Timer, C.Ink)
+                        Triple("Goal reached in the second half of your day. Your streak is saved, but today adds no day.", Icons.Rounded.Shield, C.Orange)
+                    hoursIn < 12.0 ->
+                        Triple("Reach your goal before ${java.time.LocalTime.ofSecondOfDay(((Day.offsetMin() + 720) % 1440) * 60L).toString()} to grow the streak. After that it only saves it.", Icons.Rounded.Timer, C.Ink)
                     else ->
-                        Triple("It is past noon: reaching your goal now saves your streak but adds no day.", Icons.Rounded.Timer, C.Ink)
+                        Triple("Past the halfway point of your day: reaching your goal now saves your streak but adds no day.", Icons.Rounded.Timer, C.Ink)
                 }
                 Row(verticalAlignment = Alignment.Top) {
                     Ic(icon, tint, 22.dp)
@@ -507,7 +507,7 @@ private fun kindIcon(kind: String): ImageVector = when (kind) {
 @Composable
 fun ActivityScreen(tick: Long) {
     var offset by remember { mutableIntStateOf(0) }
-    val day = LocalDate.now().minusDays(offset.toLong()).toString()
+    val day = Day.today().minusDays(offset.toLong()).toString()
     val rows = remember(tick, day) { Store.db.logs(day) }
     var picked by remember { mutableStateOf<LogRow?>(null) }
 
@@ -992,7 +992,7 @@ fun SettingsScreen(resumes: Int) {
                 Text("${goal.toInt()} minutes of studying a day", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 Text(
                     "Raise it any time. Lowering it works once per day. A day counts toward the streak when you reach " +
-                        "the goal before 12:00, and only saves the streak when you reach it between 12:00 and midnight.",
+                        "the goal within 12 hours of your day start, and only saves the streak when you reach it in the next 12 hours.",
                     fontSize = 12.sp
                 )
                 val lo = if (goalLocked) goalCommitted.toFloat() else 10f
@@ -1024,6 +1024,29 @@ fun SettingsScreen(resumes: Int) {
                     )
                 }
                 if (goalMsg.isNotBlank()) Text(goalMsg, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = C.Pink)
+                Spacer(Modifier.height(10.dp))
+                var startMin by remember { mutableIntStateOf(Day.offsetMin()) }
+                Text("Your day starts at %02d:%02d".format(startMin / 60, startMin % 60), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "Learned from the first time you studied, so afternoon studiers are not penalised. " +
+                        "Changes apply from the next day boundary.",
+                    fontSize = 12.sp
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        startMin = (startMin + 1440 - 30) % 1440
+                        p.dayStartMin = startMin; Store.bump()
+                    }) { Text("-30 min") }
+                    OutlinedButton(onClick = {
+                        startMin = (startMin + 30) % 1440
+                        p.dayStartMin = startMin; Store.bump()
+                    }) { Text("+30 min") }
+                    OutlinedButton(onClick = {
+                        p.dayStartMin = -1
+                        startMin = Day.offsetMin()
+                        Store.bump()
+                    }) { Text("Reset") }
+                }
             }
         }
 

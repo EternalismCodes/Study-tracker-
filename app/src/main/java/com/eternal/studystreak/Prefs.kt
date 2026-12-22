@@ -77,6 +77,11 @@ class Prefs(c: Context) {
         get() = sp.getInt("goalMin", 60)
         set(v) = edit { putInt("goalMin", v) }
 
+    /** Minute of the clock day at which your streak day begins; -1 = not learned yet. */
+    var dayStartMin: Int
+        get() = sp.getInt("dayStartMin", -1)
+        set(v) = edit { putInt("dayStartMin", v) }
+
     /** Day (ISO date) on which the goal was last lowered; lowering is allowed once per day. */
     var goalLoweredDay: String
         get() = sp.getString("goalLoweredDay", "") ?: ""

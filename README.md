@@ -49,10 +49,10 @@ Usage access, Notification access (to read media sessions), and optionally Acces
 
 ## Streaks and goal
 
-Each day has 24 hours to reach the daily goal:
+Your streak day starts at the time of day you first studied (adjustable in Settings), not at midnight or noon. Each day has 24 hours from that start to reach the daily goal:
 
-- Reach it **before 12:00**: the day counts and the streak grows.
-- Reach it **between 12:00 and midnight**: the day only **saves** the streak (it stays alive but gains no day).
+- Reach it **in the first 12 hours** of your day: the day counts and the streak grows.
+- Reach it **in the next 12 hours**: the day only **saves** the streak (it stays alive but gains no day).
 - Miss it: the streak ends.
 
 The goal can be raised at any time and lowered once per day. One study minute is one XP; every 300 XP is a new level.

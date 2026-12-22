@@ -248,7 +248,7 @@ object Engine {
             }
         }
 
-        val day = LocalDate.now().toString()
+        val day = Day.dateOf(now).toString()
         val s = study
         val o = other
         when {

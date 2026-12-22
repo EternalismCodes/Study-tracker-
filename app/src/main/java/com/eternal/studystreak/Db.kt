@@ -220,6 +220,12 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "study.db", null, 5) {
 
     // ---- study segments (for insights) ------------------------------------
 
+    /** Earliest recorded study start, or null when nothing is recorded. */
+    @Synchronized
+    fun firstStudyMs(): Long? = readableDatabase.rawQuery("SELECT MIN(start_ms) FROM seg", null).use {
+        if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
+    }
+
     /** Extends the running segment, or starts a new one when mode/label changed or there was a gap. */
     @Synchronized
     fun segTouch(day: String, now: Long, secs: Int, mode: String, label: String, channel: String, subject: String) {

@@ -80,7 +80,7 @@ fun BadgeCelebration(days: Int, onDone: () -> Unit) {
     }
 
     val (title, sub) = when (days) {
-        1 -> "First streak!" to "You hit your goal before noon. The fire is lit."
+        1 -> "First streak!" to "You hit your goal early in your day. The fire is lit."
         3 -> "3-day streak!" to "Three days in a row. A habit is forming."
         7 -> "One week!" to "7 days in a row. Nothing stops you now."
         14 -> "Two weeks!" to "14 days of showing up. Seriously impressive."

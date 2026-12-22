@@ -14,7 +14,7 @@ import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 
-/** COUNTED: goal reached before noon. SAVED: goal reached after noon (keeps the streak, adds nothing). */
+/** COUNTED: goal reached in the first 12 hours of your day. SAVED: reached in the last 12 hours (keeps the streak, adds nothing). */
 enum class DayState { COUNTED, SAVED, NONE }
 
 data class DayBar(val label: String, val min: Int, val state: DayState, val goalMin: Int)
@@ -38,26 +38,56 @@ private val LEVELS = listOf(
 )
 const val XP_PER_LEVEL = 300
 
-/** The first 12 hours of the day count; the rest of the 24 hours only saves the streak. */
-const val COUNT_BEFORE_HOUR = 12
+/**
+ * Your streak day starts at the time of day you first studied (adjustable in Settings), not at midnight.
+ * The first 12 hours of it count; the remaining 12 only save the streak.
+ */
+object Day {
+    private const val HALF_MS = 12L * 3600_000L
 
-private fun stateOf(r: DayRow?, goalMin: Int): DayState {
+    fun offsetMin(): Int {
+        val p = Store.prefs
+        val v = p.dayStartMin
+        if (v >= 0) return v
+        val first = try { Store.db.firstStudyMs() } catch (e: Exception) { null } ?: return 0
+        val m = Instant.ofEpochMilli(first).atZone(ZoneId.systemDefault()).let { it.hour * 60 + it.minute }
+        p.dayStartMin = m
+        return m
+    }
+
+    /** Streak-day date that a moment belongs to. */
+    fun dateOf(ms: Long): LocalDate =
+        Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDateTime()
+            .minusMinutes(offsetMin().toLong()).toLocalDate()
+
+    fun today(): LocalDate = dateOf(System.currentTimeMillis())
+
+    fun startMs(d: LocalDate): Long =
+        d.atStartOfDay(ZoneId.systemDefault()).plusMinutes(offsetMin().toLong()).toInstant().toEpochMilli()
+
+    fun hoursIn(): Double = (System.currentTimeMillis() - startMs(today())) / 3600_000.0
+
+    fun halfMs() = HALF_MS
+
+    fun label(): String { val m = offsetMin(); return "%02d:%02d".format(m / 60, m % 60) }
+}
+
+private fun stateOf(r: DayRow?, goalMin: Int, date: LocalDate): DayState {
     if (r == null) return DayState.NONE
     val goal = max(goalMin, 1)
     if (r.studySec < goal * 60) return DayState.NONE
     if (r.hitMs <= 0L) return DayState.COUNTED // older data without a timestamp
-    val hour = Instant.ofEpochMilli(r.hitMs).atZone(ZoneId.systemDefault()).hour
-    return if (hour < COUNT_BEFORE_HOUR) DayState.COUNTED else DayState.SAVED
+    return if (r.hitMs < Day.startMs(date) + Day.halfMs()) DayState.COUNTED else DayState.SAVED
 }
 
 fun computeStats(days: Map<String, DayRow>, currentGoal: Int): Stats {
-    val today = LocalDate.now()
+    val today = Day.today()
     fun goalFor(d: LocalDate): Int {
         val g = days[d.toString()]?.goalMin ?: 0
         return if (d == today || g <= 0) currentGoal else g
     }
     fun sec(d: LocalDate): Int = days[d.toString()]?.studySec ?: 0
-    fun state(d: LocalDate) = stateOf(days[d.toString()], goalFor(d))
+    fun state(d: LocalDate) = stateOf(days[d.toString()], goalFor(d), d)
 
     // Today never breaks the streak while it is still running; it only adds to it once the goal is met.
     var d = if (state(today) != DayState.NONE) today else today.minusDays(1)
