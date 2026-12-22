@@ -748,7 +748,7 @@ fun SourcesScreen(tick: Long) {
                     fontSize = 12.sp
                 )
                 if (installedPdf.isEmpty()) {
-                    Text("No known PDF reader found. Add yours in the list below as a study app.", fontSize = 12.sp)
+                    Text("No known PDF reader found. Google Drive, Files and similar apps are detected automatically whenever a PDF is open, so you do not need to add them as study apps.", fontSize = 12.sp)
                 }
                 installedPdf.forEach { a ->
                     ToggleRow(a.label, a.icon, a.pkg in pdfs) { on ->

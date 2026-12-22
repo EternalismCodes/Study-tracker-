@@ -209,7 +209,7 @@ object Engine {
             } else if (fgEff in Known.entertainment) {
                 // no classifier here: these apps do not offer study content
                 other = Hit("App", fgEff, label(ctx, fgEff), Result(Verdict.NOT_STUDY, "entertainment app", 5))
-            } else if (fgEff in p.pdfViewers || PdfSeen.recent(fgEff)) {
+            } else if ((fgEff in p.pdfViewers && fgEff !in Known.mixedViewers) || PdfSeen.recent(fgEff)) {
                 val w = WindowState.recent(fgEff)
                 if (p.advanced && w != null) {
                     val known = PdfIndex.lookupAny(ctx, WindowState.allTexts(fgEff) + w.first)

@@ -389,12 +389,16 @@ class StudyAccessibilityService : AccessibilityService() {
         if (pkg == packageName) return
         if (!power.isInteractive) return
         val guardOn = Guard.enabled(p)
-        val isPdfApp = pkg in p.pdfViewers || PdfSeen.recent(pkg)
+        val isPdfApp = (pkg in p.pdfViewers && pkg !in Known.mixedViewers) || PdfSeen.recent(pkg)
         val isFun = guardOn && p.guardYt && p.guardFun && pkg in Known.entertainment && pkg !in p.studyApps
         val watched = isPdfApp || isFun || pkg in Known.webApps || pkg in Known.youtube
         // any other app is only peeked at when its window changes, to notice a ".pdf" file name
-        val probe = !watched && ev.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            pkg != "com.android.systemui"
+        // Drive-like apps load the file after the window opens, so they are also probed on content changes
+        if (ev.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) winCls = ev.className?.toString() ?: ""
+        val mixed = pkg in Known.mixedViewers
+        val probe = !watched && pkg != "com.android.systemui" &&
+            (ev.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                (mixed && ev.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED))
         if (!watched && !probe) {
             if (ev.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
                 lastPkg = pkg
@@ -425,7 +429,9 @@ class StudyAccessibilityService : AccessibilityService() {
             collect(root, texts, ids, 0)
 
             if (probe) {
-                val t = texts.take(8).firstOrNull { it.contains(".pdf", ignoreCase = true) } ?: return
+                val named = texts.take(if (mixed) 16 else 8).firstOrNull { it.contains(".pdf", ignoreCase = true) }
+                val viewerUi = mixed && (winCls.contains("pdf", ignoreCase = true) || ids.any { it.contains("pdf", ignoreCase = true) })
+                val t = named ?: (if (viewerUi) texts.firstOrNull { it.length > 3 } else null) ?: return
                 PdfSeen.mark(pkg)
                 WindowState.set(pkg, t, texts.take(25).joinToString(" ").take(300), texts.toList())
                 return
@@ -442,7 +448,8 @@ class StudyAccessibilityService : AccessibilityService() {
             var page: Pair<String, String>? = null
             if ((isPdfApp || pkg in Known.webApps) && texts.isNotEmpty()) {
                 val pdfName = texts.take(10).firstOrNull { it.contains(".pdf", ignoreCase = true) }
-                if (isPdfApp && pkg !in p.pdfViewers && pdfName == null) {
+                if (isPdfApp && (pkg !in p.pdfViewers || pkg in Known.mixedViewers) && pdfName == null &&
+                    !(pkg in Known.mixedViewers && winCls.contains("pdf", ignoreCase = true))) {
                     PdfSeen.clear(pkg) // left the PDF
                 } else {
                     val title = if (isPdfApp) pdfName ?: texts.first() else texts.first()
@@ -460,6 +467,8 @@ class StudyAccessibilityService : AccessibilityService() {
             // window vanished while reading
         }
     }
+
+    private var winCls = ""
 
     private fun evaluate() {
         val pkg = lastPkg

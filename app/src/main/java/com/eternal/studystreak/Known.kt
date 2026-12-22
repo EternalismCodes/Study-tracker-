@@ -11,6 +11,19 @@ object Known {
         "org.schabi.newpipe"
     )
 
+    /** Apps that open PDFs but do plenty of other things: they count only while a PDF is visibly open. */
+    val mixedViewers = setOf(
+        "com.google.android.apps.docs",
+        "com.google.android.apps.nbu.files",
+        "com.microsoft.office.officehubrow",
+        "com.mi.android.globalFileexplorer",
+        "com.sec.android.app.myfiles",
+        "com.google.android.gm",
+        "com.whatsapp",
+        "org.telegram.messenger",
+        "com.dropbox.android"
+    )
+
     val pdfViewers = mapOf(
         "com.adobe.reader" to "Adobe Acrobat",
         "com.google.android.apps.pdfviewer" to "Google PDF Viewer",
