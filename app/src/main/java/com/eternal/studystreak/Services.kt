@@ -649,18 +649,13 @@ class StudyAccessibilityService : AccessibilityService() {
     /** BACK, then check again: a first BACK may only close the comments. Stops the moment you are in another app. */
     private fun closeOffender(pkg: String, attempt: Int) {
         if (frontPkg() != pkg) return
-        if (attempt == 0) {
-            performGlobalAction(GLOBAL_ACTION_BACK)
-            handler.postDelayed({ closeOffender(pkg, 1) }, 380)
-            return
-        }
         Store.scope.launch {
             val again = stillOffending(pkg)
             handler.post {
                 // re-check the front app right before acting
                 if (again && frontPkg() == pkg) {
                     performGlobalAction(GLOBAL_ACTION_BACK)
-                    if (attempt < 3) handler.postDelayed({ closeOffender(pkg, attempt + 1) }, 380)
+                    if (attempt < 2) handler.postDelayed({ closeOffender(pkg, attempt + 1) }, 380)
                 }
             }
         }
