@@ -63,7 +63,7 @@ class TrackerService : Service() {
         ensureChannel()
         try {
             ServiceCompat.startForeground(
-                this, NOTIF_ID, buildNotification("Tracking your study time..."),
+                this, NOTIF_ID, buildNotification("StudyStreak", "Tracking your study time..."),
                 if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
             )
         } catch (e: Exception) {
@@ -103,9 +103,10 @@ class TrackerService : Service() {
                         if (now - lastNotifAt >= 60_000L) {
                             lastNotifAt = now
                             val text = notificationText()
-                            if (text != lastNotifText) {
-                                lastNotifText = text
-                                getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(text))
+                            val title = notificationTitle()
+                            if (title + text != lastNotifText) {
+                                lastNotifText = title + text
+                                getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(title, text))
                             }
                         }
                     } catch (e: Exception) {
@@ -141,18 +142,23 @@ class TrackerService : Service() {
         }
     }
 
-    private fun buildNotification(text: String): Notification {
+    private fun buildNotification(title: String, text: String): Notification {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notif)
-            .setContentTitle("StudyStreak")
+            .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(open)
             .build()
+    }
+
+    private fun notificationTitle(): String {
+        val t = Chapters.sureNow() ?: return "StudyStreak"
+        return "Studying ${t.chapter} (${t.subject}, Class ${t.cls})"
     }
 
     private fun notificationText(): String {

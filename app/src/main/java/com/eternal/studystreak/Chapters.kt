@@ -60,6 +60,21 @@ object Chapters {
     val now = MutableStateFlow("")
     val status = MutableStateFlow("")
 
+    @Volatile private var nowTag: ChapTag? = null
+    @Volatile private var nowAt = 0L
+
+    private fun setNow(t: ChapTag?) {
+        nowTag = t
+        nowAt = if (t != null) System.currentTimeMillis() else 0L
+        now.value = t?.display() ?: ""
+    }
+
+    /** Chapter being studied this minute, only when the match is confident and was refreshed very recently. */
+    fun sureNow(): ChapTag? {
+        val t = nowTag ?: return null
+        return if (t.conf >= 70 && System.currentTimeMillis() - nowAt < 90_000L) t else null
+    }
+
     private fun ensureLoaded() {
         if (loaded.compareAndSet(false, true)) {
             for ((k, t) in Store.db.chapAll()) tags[k] = t
@@ -130,6 +145,17 @@ object Chapters {
     private class Job(val key: String, val text: String, val cls: Int)
 
     private val queue = Channel<Job>(200)
+    private val pending = ConcurrentHashMap.newKeySet<String>()
+    private val tries = ConcurrentHashMap<String, Int>()
+
+    private fun enqueue(job: Job): Boolean {
+        if ((tries[job.key] ?: 0) >= 4 || !pending.add(job.key)) return false
+        tries[job.key] = (tries[job.key] ?: 0) + 1
+        val ok = queue.trySend(job).isSuccess
+        if (!ok) pending.remove(job.key)
+        if (ok) startWorker()
+        return ok
+    }
     private var workerOn = false
     private var aiDay = ""
     private var aiCount = 0
@@ -174,9 +200,13 @@ object Chapters {
         val r = Ai.chooseChapter(job.cls, job.text.take(500), list)
         val prior = tags[job.key]
         if (r == null) {
-            // call failed: keep what we had, retry later
+            // call failed or the reply was rejected: say so, and allow a retry
+            status.value = "AI could not place \"${job.text.take(30)}\": no valid reply from the provider. Check the AI test in Settings."
+            seen.remove(job.key)
+            pending.remove(job.key)
             return
         }
+        pending.remove(job.key)
         val (id, conf) = r
         var tag = ChapTag(job.cls, "", "", conf, "none")
         if (id >= 1 && conf >= 55) {
@@ -235,7 +265,7 @@ object Chapters {
         if (key.length < 3) return
         val have = tags[key]
         if (have != null && have.matched) {
-            now.value = have.display()
+            setNow(have)
             return
         }
         val nowMs = System.currentTimeMillis()
@@ -244,7 +274,7 @@ object Chapters {
         val coded = fromCode(name)
         if (coded != null) {
             put(key, coded)
-            now.value = coded.display()
+            setNow(coded)
             return
         }
         val cls = Store.prefs.myClass
@@ -252,11 +282,11 @@ object Chapters {
         val (tag, conf) = local(text, cls)
         if (tag != null) {
             put(key, tag)
-            now.value = tag.display()
+            setNow(tag)
             return
         }
-        now.value = ""
-        if (aiReady() && wantsAi(false, conf) && queue.trySend(Job(key, text, cls)).isSuccess) startWorker()
+        setNow(null)
+        if (aiReady() && wantsAi(false, conf) && enqueue(Job(key, text, cls))) {}
     }
 
     /** Called by the engine for every study label. Cheap: keyword match once per title, AI queued only if needed. */
@@ -267,20 +297,20 @@ object Chapters {
         if (key.length < 4) return
         val have = tags[key]
         if (have != null) {
-            now.value = if (have.matched) have.display() else ""
+            setNow(have.takeIf { it.matched })
             return
         }
         if (!seen.add(key)) {
-            now.value = find(label)?.takeIf { it.matched }?.display() ?: ""
+            setNow(find(label)?.takeIf { it.matched })
             return
         }
         val cls = Store.prefs.myClass
         val text = "$label $extra"
-        fromCode(label)?.let { put(key, it); now.value = it.display(); return }
+        fromCode(label)?.let { put(key, it); setNow(it); return }
         val (tag, conf) = local(text, cls)
         if (tag != null) put(key, tag)
-        now.value = tag?.display() ?: ""
-        if (aiReady() && wantsAi(tag != null, conf) && queue.trySend(Job(key, text, cls)).isSuccess) startWorker()
+        setNow(tag)
+        if (aiReady() && wantsAi(tag != null, conf) && enqueue(Job(key, text, cls))) {}
     }
 
     /** PDF with its OCR text available: richer than the title alone. */
@@ -294,8 +324,8 @@ object Chapters {
         val (tag, conf) = local(full, cls)
         val old = tags[key]
         if (tag != null && (old == null || !old.matched || old.src != "ai")) put(key, tag)
-        else if (old == null && aiReady() && wantsAi(false, conf) && queue.trySend(Job(key, full, cls)).isSuccess) startWorker()
-        else if (old != null && !old.matched && aiReady() && queue.trySend(Job(key, full, cls)).isSuccess) startWorker()
+        else if (old == null && aiReady() && wantsAi(false, conf) && enqueue(Job(key, full, cls))) {}
+        else if (old != null && !old.matched && aiReady() && enqueue(Job(key, full, cls))) {}
     }
 
     /** Class changed: tags depend on it, so start fresh. */
