@@ -53,7 +53,6 @@ fun computeStats(days: Map<String, DayRow>, currentGoal: Int): Stats {
         return if (d == today || g <= 0) currentGoal else g
     }
     fun sec(d: LocalDate): Int = days[d.toString()]?.studySec ?: 0
-    fun state(d: LocalDate) = stateOf(days[d.toString()], goalFor(d), d)
 
     // Walk every time the goal was reached, oldest first, on a rolling clock
     val states = HashMap<String, DayState>()
