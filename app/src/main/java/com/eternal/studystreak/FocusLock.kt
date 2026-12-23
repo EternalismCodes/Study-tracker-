@@ -96,10 +96,18 @@ class FocusLock(
             return true
         }
         val youtube = pkg in Known.youtube
-        val reader = pkg in p.pdfViewers
+        // file apps like Drive are always reachable (you pick there); chat and mail apps only while a PDF is up
+        val pdfUp = PdfSeen.recent(pkg) || viewerUi()
+        val reader = pkg in p.pdfViewers || pkg in Known.pdfViewers || pkg in fileApps ||
+            (pkg in Known.mixedViewers && pdfUp)
         if (!youtube && !reader && pkg !in p.studyApps) {
             hide()
             goHome("Focus session: only your study apps are open now.")
+            return true
+        }
+        if (!youtube && pdfUp && pkg !in p.studyApps && notStudyPdf(pkg)) {
+            hide()
+            closePdf()
             return true
         }
         if (chosen(pkg, youtube)) {
@@ -151,6 +159,41 @@ class FocusLock(
         }
         if (pkg in Store.prefs.studyApps) return true
         return PdfSeen.recent(pkg) || viewerUi()
+    }
+
+    private val fileApps = setOf(
+        "com.google.android.apps.docs", "com.google.android.apps.nbu.files", "com.mi.android.globalFileexplorer",
+        "com.sec.android.app.myfiles", "com.dropbox.android", "com.microsoft.office.officehubrow"
+    )
+    private val pdfVerdicts = java.util.concurrent.ConcurrentHashMap<String, Verdict>()
+    private val pdfCheckedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private var lastPdfClose = 0L
+
+    /**
+     * Checks the open PDF by its saved content verdict, else its name and visible text. It is re-checked every
+     * few seconds because reading the file takes a while. Only a clear "not study" closes it.
+     */
+    private fun notStudyPdf(pkg: String): Boolean {
+        val w = WindowState.recent(pkg) ?: return false
+        val key = w.first
+        val now = SystemClock.elapsedRealtime()
+        if (now - (pdfCheckedAt[key] ?: 0L) > 5000L) {
+            pdfCheckedAt[key] = now
+            val texts = WindowState.allTexts(pkg) + w.first
+            Store.scope.launch {
+                val r = PdfIndex.lookupAny(service, texts) ?: Classifier.classify(w.first + " " + w.second, deep = true)
+                pdfVerdicts[key] = r.verdict
+            }
+        }
+        return pdfVerdicts[key] == Verdict.NOT_STUDY
+    }
+
+    private fun closePdf() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastPdfClose < 3000L) return
+        lastPdfClose = now
+        service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+        toast("This PDF does not look like study material.")
     }
 
     private fun goHome(message: String) {
