@@ -255,6 +255,9 @@ fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String
             }
         }
 
+        if (java.time.LocalDate.now().dayOfWeek == java.time.DayOfWeek.SUNDAY) {
+            item { WeeklyReportCard(tick) }
+        }
         item { FocusCard(tick) }
         item { WalletCard(tick) }
 
@@ -1260,12 +1263,16 @@ fun SettingsScreen(resumes: Int) {
                         colors = SliderDefaults.colors(thumbColor = C.Ink, activeTrackColor = C.Pink)
                     )
                     SwitchRow("Include Instagram, Facebook, Netflix and similar", "Social and video apps share the same daily budget. No AI is used on them.", guardFun) {
-                        guardFun = it
-                        p.guardFun = it
+                        if (it || p.useLoosen("yt")) {
+                            guardFun = it
+                            p.guardFun = it
+                        } else limitMsg = "You already loosened this limit today."
                     }
                     SwitchRow("Block Shorts completely", "Shorts never play, even within your budget.", shorts) {
-                        shorts = it
-                        p.blockShorts = it
+                        if (it || p.useLoosen("yt")) {
+                            shorts = it
+                            p.blockShorts = it
+                        } else limitMsg = "You already loosened this limit today."
                     }
                 }
                 SwitchRow("Limit non-study websites and Google", "Browsers and the Google app. Study pages stay open.", guardWeb) {
@@ -1274,7 +1281,7 @@ fun SettingsScreen(resumes: Int) {
                         p.guardWeb = it
                     } else limitMsg = "You already loosened this limit today."
                 }
-                Text("Tighten limits any time. Loosening or turning one off works once a day.", fontSize = 12.sp)
+                Text("Lower limits any time. Raising one, switching a block off or pausing the guard works once a day.", fontSize = 12.sp)
                 if (limitMsg.isNotBlank()) Text(limitMsg, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = C.Pink)
                 if (guardWeb) {
                     Text("${webLimit.toInt()} minutes a day", fontWeight = FontWeight.Bold)
@@ -1292,7 +1299,10 @@ fun SettingsScreen(resumes: Int) {
                 Spacer(Modifier.height(6.dp))
                 Button(
                     onClick = {
-                        p.guardPausedUntil = if (paused) 0L else System.currentTimeMillis() + 10 * 60_000L
+                        // a pause is extra time too, so it spends the day's one loosening
+                        if (paused) p.guardPausedUntil = 0L
+                        else if (p.useLoosen("yt")) p.guardPausedUntil = System.currentTimeMillis() + 10 * 60_000L
+                        else limitMsg = "You already loosened this limit today."
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = C.Ink, contentColor = Color.White)
                 ) { Text(if (paused) "Resume the guard" else "Pause the guard for 10 minutes") }

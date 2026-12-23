@@ -149,6 +149,8 @@ fun InsightsScreen(tick: Long) {
             Segmented(listOf("Today", "7 days", "30 days"), range) { range = it }
         }
 
+        item { WeeklyReportCard(tick) }
+
         item { ChapterBlock(tick) }
 
         if (ins.studyMin == 0) {
