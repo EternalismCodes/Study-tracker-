@@ -345,7 +345,7 @@ object Chapters {
             status.value = "Set your class, turn AI on and add an API key in Settings first."
             return 0
         }
-        val from = Day.today().minusDays(120).toString()
+        val from = LocalDate.now().minusDays(120).toString()
         val labels = LinkedHashMap<String, String>()
         for (s in Store.db.segs(from).asReversed()) {
             if (s.mode == "App") continue
@@ -371,7 +371,7 @@ object Chapters {
     fun report(): ChapterReport {
         ensureLoaded()
         val p = Store.prefs
-        val today = Day.today()
+        val today = LocalDate.now()
         val from = today.minusDays(120).toString()
         val weekFrom = today.minusDays(6).toString()
         val monthFrom = today.minusDays(29).toString()

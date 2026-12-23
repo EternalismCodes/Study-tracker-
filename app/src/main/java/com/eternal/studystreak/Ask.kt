@@ -81,7 +81,7 @@ object Ask {
         if (q.kind == "PDF") PdfIndex.setVerdict(q.shown, study) else Classifier.learn(q.learn, study)
         val want = if (study) "STUDY" else "NOT_STUDY"
         val db = Store.db
-        for (day in listOf(Day.today().toString(), Day.today().minusDays(1).toString())) {
+        for (day in listOf(LocalDate.now().toString(), LocalDate.now().minusDays(1).toString())) {
             for (r in db.logs(day)) {
                 if (r.title == q.shown && r.kind == q.kind && r.tier != "you") {
                     db.correct(r.id, want, Store.prefs.goalMin)

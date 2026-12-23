@@ -126,7 +126,7 @@ private fun hourLabel(h: Int): String {
 val INSIGHT_DAYS = listOf(1, 7, 30)
 
 fun computeInsights(rangeDays: Int): Insights {
-    val from = Day.today().minusDays((rangeDays - 1).toLong()).toString()
+    val from = LocalDate.now().minusDays((rangeDays - 1).toLong()).toString()
     val segs = Store.db.segs(from)
     val zone = ZoneId.systemDefault()
 

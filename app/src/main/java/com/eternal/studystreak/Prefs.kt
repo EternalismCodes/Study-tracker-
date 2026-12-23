@@ -81,10 +81,68 @@ class Prefs(c: Context) {
         get() = sp.getBoolean("dayFixDone", false)
         set(v) = edit { putBoolean("dayFixDone", v) }
 
-    /** Minute of the clock day at which your streak day begins; -1 = not learned yet. */
-    var dayStartMin: Int
-        get() = sp.getInt("dayStartMin", -1)
-        set(v) = edit { putInt("dayStartMin", v) }
+    // ---- loosening lock for the limits (once a day, like lowering the goal) ----
+
+    fun useLoosen(bucket: String): Boolean {
+        val today = java.time.LocalDate.now().toString()
+        if (sp.getString("loosened_$bucket", "") == today) return false
+        edit { putString("loosened_$bucket", today) }
+        return true
+    }
+
+    fun changeYtLimit(v: Int): Boolean {
+        if (v > ytLimitMin && !useLoosen("yt")) return false
+        ytLimitMin = v
+        return true
+    }
+
+    fun changeWebLimit(v: Int): Boolean {
+        if (v > webLimitMin && !useLoosen("web")) return false
+        webLimitMin = v
+        return true
+    }
+
+    // ---- XP wallet ----
+
+    var xpBaseSec: Long
+        get() = sp.getLong("xpBaseSec", -1L)
+        set(v) = edit { putLong("xpBaseSec", v) }
+    var xpBonusSec: Int
+        get() = sp.getInt("xpBonusSec", 0)
+        set(v) = edit { putInt("xpBonusSec", v) }
+    var xpSpent: Int
+        get() = sp.getInt("xpSpent", 0)
+        set(v) = edit { putInt("xpSpent", v) }
+    var passSec: Int
+        get() = sp.getInt("passSec", 0)
+        set(v) = edit { putInt("passSec", v) }
+
+    // ---- focus sessions ----
+
+    var focusStart: Long
+        get() = sp.getLong("focusStart", 0L)
+        set(v) = edit { putLong("focusStart", v) }
+    var focusPlan: String
+        get() = sp.getString("focusPlan", "") ?: ""
+        set(v) = edit { putString("focusPlan", v) }
+    var focusPickLeft: Int
+        get() = sp.getInt("focusPickLeft", 0)
+        set(v) = edit { putInt("focusPickLeft", v) }
+    var focusStudiedSec: Int
+        get() = sp.getInt("focusStudiedSec", 0)
+        set(v) = edit { putInt("focusStudiedSec", v) }
+    var focusEndedAt: Long
+        get() = sp.getLong("focusEndedAt", 0L)
+        set(v) = edit { putLong("focusEndedAt", v) }
+    var focusTried: Int
+        get() = sp.getInt("focusTried", 0)
+        set(v) = edit { putInt("focusTried", v) }
+    var focusDone: Int
+        get() = sp.getInt("focusDone", 0)
+        set(v) = edit { putInt("focusDone", v) }
+    var focusAuto: Boolean
+        get() = sp.getBoolean("focusAuto", true)
+        set(v) = edit { putBoolean("focusAuto", v) }
 
     /** Day (ISO date) on which the goal was last lowered; lowering is allowed once per day. */
     var goalLoweredDay: String

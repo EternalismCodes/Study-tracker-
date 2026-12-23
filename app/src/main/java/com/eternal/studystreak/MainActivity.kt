@@ -94,6 +94,7 @@ fun Root() {
     }
     Box(Modifier.fillMaxSize()) {
         RootContent()
+        AutoFocusPrompt(resumeCounter.intValue)
         show?.let { d ->
             BadgeCelebration(d) {
                 Store.prefs.badgeShown = d

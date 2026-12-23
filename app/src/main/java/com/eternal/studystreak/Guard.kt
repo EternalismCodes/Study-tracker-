@@ -5,7 +5,11 @@ import java.time.LocalDate
 sealed class GuardAction {
     object None : GuardAction()
     data class Budget(val leftSec: Int, val label: String) : GuardAction()
-    data class Block(val reason: String) : GuardAction()
+    /** [offerSec] of extra time can be bought for [cost] XP (0 offerSec = nothing on sale). */
+    data class Block(val reason: String, val offerSec: Int = 0, val cost: Int = 0) : GuardAction()
+
+    /** Ask before a long video: pause it, never close it. */
+    data class Confirm(val key: String, val reason: String, val buySec: Int, val cost: Int) : GuardAction()
 }
 
 /**
@@ -16,6 +20,23 @@ sealed class GuardAction {
 object Guard {
     fun enabled(p: Prefs): Boolean = p.trackingOn && p.advanced && (p.guardYt || p.guardWeb)
 
+    /** Long videos the user has already agreed to. */
+    val confirmed: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    private const val PACK_SEC = 300
+
+    private fun entertainment(p: Prefs, used: Int): GuardAction {
+        val limit = p.ytLimitMin * 60
+        return when {
+            used < limit -> GuardAction.Budget(limit - used, "Entertainment")
+            p.passSec > 0 -> GuardAction.Budget(p.passSec, "Bought time")
+            else -> GuardAction.Block(
+                "You used your ${p.ytLimitMin} free minutes. 5 more cost ${Xp.cost(PACK_SEC)} XP.",
+                PACK_SEC, Xp.cost(PACK_SEC)
+            )
+        }
+    }
+
     /**
      * @param shorts the YouTube Shorts player is on screen
      * @param page (title, text) of the page on screen for browsers and the Google app
@@ -23,6 +44,7 @@ object Guard {
     suspend fun evaluate(pkg: String, shorts: Boolean, page: Pair<String, String>?): GuardAction {
         val p = Store.prefs
         if (!enabled(p) || System.currentTimeMillis() < p.guardPausedUntil) return GuardAction.None
+        if (Focus.working()) return GuardAction.None // the focus lock is in charge
         val day = LocalDate.now().toString()
 
         if (pkg in Known.youtube && p.guardYt) {
@@ -38,24 +60,22 @@ object Guard {
             }
             if (!nonStudy) return GuardAction.None
             if (shorts && p.blockShorts) return GuardAction.Block("YouTube Shorts are blocked.")
-            val limit = p.ytLimitMin * 60
             val used = Store.db.usage(day, "yt")
-            return if (used >= limit) {
-                GuardAction.Block("You used your ${p.ytLimitMin} min of entertainment today.")
-            } else {
-                GuardAction.Budget(limit - used, "Entertainment")
+            if (m != null && m.durationSec >= 600 && m.title !in confirmed) {
+                val free = (p.ytLimitMin * 60 - used).coerceAtLeast(0) + p.passSec
+                val extra = (m.durationSec - free).coerceAtLeast(0)
+                val cost = Xp.cost(extra)
+                val mins = (m.durationSec + 59) / 60
+                val why = if (extra == 0) "This video is $mins min long and will use that much of your entertainment time."
+                else "This video is $mins min long. Watching all of it costs $cost XP."
+                return GuardAction.Confirm(m.title, why, extra, cost)
             }
+            return entertainment(p, used)
         }
 
         // Instagram, Facebook, Netflix and similar: no study content there, so no classifier, just the shared budget
         if (pkg in Known.entertainment && p.guardYt && p.guardFun && pkg !in p.studyApps) {
-            val limit = p.ytLimitMin * 60
-            val used = Store.db.usage(day, "yt")
-            return if (used >= limit) {
-                GuardAction.Block("You used your ${p.ytLimitMin} min of entertainment today.")
-            } else {
-                GuardAction.Budget(limit - used, "Entertainment")
-            }
+            return entertainment(p, Store.db.usage(day, "yt"))
         }
 
         if (pkg in Known.webApps && p.guardWeb && page != null) {

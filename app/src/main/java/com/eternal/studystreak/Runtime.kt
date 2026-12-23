@@ -20,7 +20,7 @@ object Wake {
 }
 
 object MediaState {
-    data class Info(val pkg: String, val title: String, val artist: String, val playing: Boolean)
+    data class Info(val pkg: String, val title: String, val artist: String, val playing: Boolean, val durationSec: Int = 0)
 
     private val map = ConcurrentHashMap<String, Info>()
     private val lastPlay = ConcurrentHashMap<String, Long>()
@@ -251,13 +251,17 @@ object Engine {
             }
         }
 
-        val day = Day.dateOf(now).toString()
+        val day = LocalDate.now().toString()
         val s = study
         val o = other
         when {
             s != null -> {
                 val goal = p.goalMin
+                val goalWasMet = (db.allDaily()[day]?.studySec ?: 0) >= goal * 60
+                Xp.balance() // opens the wallet before this time is added
                 db.addSeconds(day, secs, 0, goal)
+                if (goalWasMet) p.xpBonusSec = p.xpBonusSec + secs // double XP once the goal is met
+                if (Focus.active()) p.focusStudiedSec = p.focusStudiedSec + secs
                 db.addLog(day, s.kind, s.pkg, s.title, "STUDY", tierOf(s.result), secs, s.result.score)
                 db.segTouch(
                     day, now, secs, s.kind, s.title, s.channel,
@@ -269,7 +273,13 @@ object Engine {
             o != null -> {
                 db.addSeconds(day, 0, secs, p.goalMin)
                 db.addLog(day, o.kind, o.pkg, o.title, "NOT_STUDY", tierOf(o.result), secs, o.result.score)
-                if (o.kind == "YouTube" || (o.kind == "App" && o.pkg in Known.entertainment)) db.addUsage(day, "yt", secs)
+                if (o.kind == "YouTube" || (o.kind == "App" && o.pkg in Known.entertainment)) {
+                    // past the free limit, watching uses up the bought time
+                    if (p.guardYt && db.usage(day, "yt") >= p.ytLimitMin * 60 && p.passSec > 0) {
+                        p.passSec = (p.passSec - secs).coerceAtLeast(0)
+                    }
+                    db.addUsage(day, "yt", secs)
+                }
                 if (o.kind == "Web") db.addUsage(day, "web", secs)
                 live.value = Live("distracted", o.title, false, o.result.score, tierOf(o.result))
             }

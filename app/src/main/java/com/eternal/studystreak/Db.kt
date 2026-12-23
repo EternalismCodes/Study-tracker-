@@ -246,6 +246,11 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "study.db", null, 5) {
         for (day in touched) refreshHit(day, goalMin)
     }
 
+    @Synchronized
+    fun totalStudySec(): Long = readableDatabase.rawQuery("SELECT IFNULL(SUM(study_sec), 0) FROM daily", null).use {
+        if (it.moveToFirst()) it.getLong(0) else 0L
+    }
+
     /** Earliest recorded study start, or null when nothing is recorded. */
     @Synchronized
     fun firstStudyMs(): Long? = readableDatabase.rawQuery("SELECT MIN(start_ms) FROM seg", null).use {

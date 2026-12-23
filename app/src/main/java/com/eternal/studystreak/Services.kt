@@ -201,6 +201,14 @@ class BootReceiver : BroadcastReceiver() {
 object MediaControl {
     val controllers = ConcurrentHashMap<String, MediaController>()
 
+    fun play(pkg: String) {
+        try {
+            controllers[pkg]?.transportControls?.play()
+        } catch (e: Exception) {
+            // session went away
+        }
+    }
+
     fun pause(pkg: String?) {
         for ((k, c) in controllers) {
             if (pkg != null && k != pkg) continue
@@ -295,7 +303,8 @@ class MediaListener : NotificationListenerService() {
             ?: ""
         val st = c.playbackState?.state
         val playing = st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING
-        MediaState.put(MediaState.Info(c.packageName, title, artist, playing))
+        val dur = ((md?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L) / 1000L).toInt().coerceAtLeast(0)
+        MediaState.put(MediaState.Info(c.packageName, title, artist, playing, dur))
     }
 }
 
@@ -335,6 +344,17 @@ class StudyAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         handler.removeCallbacks(guardPoll)
         handler.postDelayed(guardPoll, 10_000)
+        focusLock.start()
+    }
+
+    private val focusLock by lazy {
+        FocusLock(
+            this, handler,
+            frontPkg = { frontPkg() },
+            shortsUp = { lastShorts },
+            viewerUi = { winCls.contains("pdf", ignoreCase = true) || winCls.contains("viewer", ignoreCase = true) },
+            closeShorts = { closeOffender(it, 0) }
+        )
     }
     private var nextPillAt = 0L
     private var pillLabel = ""
@@ -509,8 +529,9 @@ class StudyAccessibilityService : AccessibilityService() {
                     is GuardAction.Block -> {
                         armedPkg = pkg
                         armedUntil = SystemClock.elapsedRealtime() + 90_000L
-                        onBlock(pkg, action.reason)
+                        onBlock(pkg, action)
                     }
+                    is GuardAction.Confirm -> onConfirm(pkg, action)
                 }
             }
         }
@@ -614,7 +635,20 @@ class StudyAccessibilityService : AccessibilityService() {
     }
 
     /** Over the limit: pause the video, step back once, and tell the user. Never sends them home. */
-    private fun onBlock(pkg: String, reason: String) {
+    private fun onConfirm(pkg: String, c: GuardAction.Confirm) {
+        MediaControl.pause(pkg)
+        if (frontPkg() != pkg) return
+        val affordable = c.cost <= Xp.balance()
+        val label = if (c.cost == 0 || !affordable) "Watch free time" else "Pay ${c.cost} XP"
+        val note = if (affordable) "" else " You only have ${Xp.balance()} XP."
+        showBlock(c.reason + note, "Watch this?", label, {
+            if (c.cost > 0 && affordable) Xp.buy(c.buySec)
+            Guard.confirmed.add(c.key)
+            MediaControl.play(pkg)
+        })
+    }
+
+    private fun onBlock(pkg: String, block: GuardAction.Block) {
         MediaControl.pause(pkg)
         // the answer can arrive after you have already switched apps: never touch another app
         if (frontPkg() != pkg) {
@@ -625,7 +659,12 @@ class StudyAccessibilityService : AccessibilityService() {
         if (now - lastBlockAt < 2_500L) return
         lastBlockAt = now
         closeOffender(pkg, 0)
-        showBlock(reason)
+        val canBuy = block.offerSec > 0 && block.cost <= Xp.balance()
+        showBlock(
+            block.reason + " Study content still works.", "Limit reached",
+            if (canBuy) "Buy ${block.offerSec / 60} min" else null,
+            { Xp.buy(block.offerSec) }
+        )
     }
 
     private fun frontPkg(): String? = try {
@@ -691,7 +730,7 @@ class StudyAccessibilityService : AccessibilityService() {
         return t
     }
 
-    private fun showBlock(reason: String) {
+    private fun showBlock(reason: String, heading: String, action: String?, onAction: () -> Unit) {
         if (blockView != null) return
         hidePill()
         val card = LinearLayout(this)
@@ -713,7 +752,7 @@ class StudyAccessibilityService : AccessibilityService() {
         dot.background = dotBg
         head.addView(dot, LinearLayout.LayoutParams(dp(10), dp(10)))
         val title = TextView(this)
-        title.text = "Limit reached"
+        title.text = heading
         title.textSize = 17f
         title.setTextColor(Color.WHITE)
         title.typeface = Typeface.DEFAULT_BOLD
@@ -721,7 +760,7 @@ class StudyAccessibilityService : AccessibilityService() {
         head.addView(title)
 
         val msg = TextView(this)
-        msg.text = "$reason Study content still works. Close this video to get back to your day."
+        msg.text = reason
         msg.textSize = 14f
         msg.setLineSpacing(0f, 1.15f)
         msg.setTextColor(0xCCFFFFFF.toInt())
@@ -731,7 +770,8 @@ class StudyAccessibilityService : AccessibilityService() {
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.END or Gravity.CENTER_VERTICAL
         row.addView(chip("OK", false) { hideBlock() })
-        row.addView(chip("Close it", true) { closeIt() })
+        row.addView(chip("Close it", action == null) { closeIt() })
+        if (action != null) row.addView(chip(action, true) { hideBlock(); onAction() })
 
         card.addView(head)
         card.addView(msg)
@@ -776,6 +816,7 @@ class StudyAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        focusLock.stop()
         hidePill()
         hideBlock()
         super.onDestroy()

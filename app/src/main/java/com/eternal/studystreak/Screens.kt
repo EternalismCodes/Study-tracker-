@@ -58,7 +58,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -256,6 +255,9 @@ fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String
             }
         }
 
+        item { FocusCard(tick) }
+        item { WalletCard(tick) }
+
         // streak
         item {
             Pop(
@@ -319,16 +321,18 @@ fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                val inWindow = Day.countsNow()
+                val nowMs = System.currentTimeMillis()
                 val (msg, icon, tint) = when {
                     s.todayState == DayState.COUNTED ->
-                        Triple("Goal reached in the first 12 hours of your day. Today counts toward your streak.", Icons.Rounded.CheckCircle, C.Purple)
+                        Triple("Goal reached. Today counts. Reach it again by ${whenText(s.countBy)} to add the next day.", Icons.Rounded.CheckCircle, C.Purple)
                     s.todayState == DayState.SAVED ->
-                        Triple("Goal reached in the second half of your day. Your streak is saved, but today adds no day.", Icons.Rounded.Shield, C.Orange)
-                    inWindow ->
-                        Triple("Reach your goal before ${Day.windowEnd()} to grow the streak. From then until ${Day.label()} it only saves it.", Icons.Rounded.Timer, C.Ink)
+                        Triple("Goal reached. Your streak is saved. Reach it again by ${whenText(s.countBy)} to add a day.", Icons.Rounded.Shield, C.Orange)
+                    s.countBy == 0L ->
+                        Triple("Reach your goal to start a streak.", Icons.Rounded.Timer, C.Ink)
+                    nowMs <= s.countBy ->
+                        Triple("Reach your goal by ${whenText(s.countBy)} to add a day. After that, until ${whenText(s.saveBy)}, it only saves the streak.", Icons.Rounded.Timer, C.Ink)
                     else ->
-                        Triple("Reaching your goal now only saves your streak. The next streak window opens at ${Day.label()}.", Icons.Rounded.Timer, C.Ink)
+                        Triple("Reach your goal by ${whenText(s.saveBy)} to save your streak. It will not add a day.", Icons.Rounded.Timer, C.Orange)
                 }
                 Row(verticalAlignment = Alignment.Top) {
                     Ic(icon, tint, 22.dp)
@@ -508,7 +512,7 @@ private fun kindIcon(kind: String): ImageVector = when (kind) {
 @Composable
 fun ActivityScreen(tick: Long) {
     var offset by remember { mutableIntStateOf(0) }
-    val day = Day.today().minusDays(offset.toLong()).toString()
+    val day = LocalDate.now().minusDays(offset.toLong()).toString()
     val rows = remember(tick, day) { Store.db.logs(day) }
     var picked by remember { mutableStateOf<LogRow?>(null) }
 
@@ -956,6 +960,7 @@ fun SettingsScreen(resumes: Int) {
     var shorts by remember { mutableStateOf(p.blockShorts) }
     var guardWeb by remember { mutableStateOf(p.guardWeb) }
     var webLimit by remember { mutableFloatStateOf(p.webLimitMin.toFloat()) }
+    var limitMsg by remember { mutableStateOf("") }
     var kwStudy by remember { mutableStateOf(p.customStudy) }
     var kwOther by remember { mutableStateOf(p.customOther) }
 
@@ -992,8 +997,8 @@ fun SettingsScreen(resumes: Int) {
                 SectionTitle(Icons.Rounded.Timer, "Daily goal", C.Ink)
                 Text("${goal.toInt()} minutes of studying a day", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "Raise it any time. Lowering it works once per day. A day counts toward the streak when you reach " +
-                        "the goal in the 12 hours after your streak start time, and only saves the streak when you reach it in the other 12 hours.",
+                    "Raise it any time. Lowering it works once per day. Reaching it within 24 hours of the last time adds a day; " +
+                        "between 24 and 36 hours it only saves the streak; later than that starts again.",
                     fontSize = 12.sp
                 )
                 val lo = if (goalLocked) goalCommitted.toFloat() else 10f
@@ -1025,29 +1030,6 @@ fun SettingsScreen(resumes: Int) {
                     )
                 }
                 if (goalMsg.isNotBlank()) Text(goalMsg, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = C.Pink)
-                Spacer(Modifier.height(10.dp))
-                var startMin by remember { mutableIntStateOf(Day.offsetMin()) }
-                Text("Your streak window starts at %02d:%02d".format(startMin / 60, startMin % 60), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    "Only the streak uses this: goals reached in the 12 hours after it grow the streak, the other 12 hours only save it. " +
-                        "Your study time still resets at midnight.",
-                    fontSize = 12.sp
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = {
-                        startMin = (startMin + 1440 - 30) % 1440
-                        p.dayStartMin = startMin; Store.bump()
-                    }) { Text("-30 min") }
-                    OutlinedButton(onClick = {
-                        startMin = (startMin + 30) % 1440
-                        p.dayStartMin = startMin; Store.bump()
-                    }) { Text("+30 min") }
-                    OutlinedButton(onClick = {
-                        p.dayStartMin = -1
-                        startMin = Day.offsetMin()
-                        Store.bump()
-                    }) { Text("Reset") }
-                }
             }
         }
 
@@ -1260,15 +1242,19 @@ fun SettingsScreen(resumes: Int) {
                     }
                 }
                 SwitchRow("Limit entertainment", "Non-study YouTube including Shorts, plus entertainment apps if you leave them on below. Games are never limited. A short reminder shows every 3 minutes.", guardYt) {
-                    guardYt = it
-                    p.guardYt = it
+                    if (it || p.useLoosen("yt")) {
+                        guardYt = it
+                        p.guardYt = it
+                    } else limitMsg = "You already loosened this limit today."
                 }
                 if (guardYt) {
                     Text("${ytLimit.toInt()} minutes a day", fontWeight = FontWeight.Bold)
                     Slider(
                         value = ytLimit,
                         onValueChange = { ytLimit = it },
-                        onValueChangeFinished = { p.ytLimitMin = ytLimit.toInt() },
+                        onValueChangeFinished = {
+                            if (!p.changeYtLimit(ytLimit.toInt())) { ytLimit = p.ytLimitMin.toFloat(); limitMsg = "You already loosened this limit today." }
+                        },
                         valueRange = 0f..180f,
                         steps = 35,
                         colors = SliderDefaults.colors(thumbColor = C.Ink, activeTrackColor = C.Pink)
@@ -1283,15 +1269,21 @@ fun SettingsScreen(resumes: Int) {
                     }
                 }
                 SwitchRow("Limit non-study websites and Google", "Browsers and the Google app. Study pages stay open.", guardWeb) {
-                    guardWeb = it
-                    p.guardWeb = it
+                    if (it || p.useLoosen("web")) {
+                        guardWeb = it
+                        p.guardWeb = it
+                    } else limitMsg = "You already loosened this limit today."
                 }
+                Text("Tighten limits any time. Loosening or turning one off works once a day.", fontSize = 12.sp)
+                if (limitMsg.isNotBlank()) Text(limitMsg, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = C.Pink)
                 if (guardWeb) {
                     Text("${webLimit.toInt()} minutes a day", fontWeight = FontWeight.Bold)
                     Slider(
                         value = webLimit,
                         onValueChange = { webLimit = it },
-                        onValueChangeFinished = { p.webLimitMin = webLimit.toInt() },
+                        onValueChangeFinished = {
+                            if (!p.changeWebLimit(webLimit.toInt())) { webLimit = p.webLimitMin.toFloat(); limitMsg = "You already loosened this limit today." }
+                        },
                         valueRange = 0f..180f,
                         steps = 35,
                         colors = SliderDefaults.colors(thumbColor = C.Ink, activeTrackColor = C.Pink)
@@ -1403,4 +1395,15 @@ fun SettingsScreen(resumes: Int) {
             )
         }
     }
+}
+
+/** "today 8:05 PM", "tomorrow 9:00 AM" or a weekday. */
+fun whenText(ms: Long): String {
+    val t = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault())
+    val day = when (t.toLocalDate()) {
+        LocalDate.now() -> "today"
+        LocalDate.now().plusDays(1) -> "tomorrow"
+        else -> t.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.getDefault())
+    }
+    return "$day " + t.format(java.time.format.DateTimeFormatter.ofPattern("h:mm a"))
 }

@@ -48,14 +48,18 @@ The Insights tab shows, for today, 7 days or 30 days: total study time, breaks, 
 Usage access, Notification access (to read media sessions), and optionally Accessibility and "Battery: unrestricted" so Android does not stop the tracker. A foreground service keeps tracking in the background.
 
 ## Streaks and goal
+The streak runs on a rolling clock, from the last time you reached your daily goal:
 
-Your streak day starts at the time of day you first studied (adjustable in Settings), not at midnight or noon. Each day has 24 hours from that start to reach the daily goal:
+- Reach it again **within 24 hours**: the streak grows by a day.
+- Reach it **24 to 36 hours** later: the streak is only **saved**.
+- Later than 36 hours: it starts again.
 
-- Reach it **in the first 12 hours** of your day: the day counts and the streak grows.
-- Reach it **in the next 12 hours**: the day only **saves** the streak (it stays alive but gains no day).
-- Miss it: the streak ends.
+The goal, and the web and entertainment limits, can be tightened any time but loosened only once a day.
 
-The goal can be raised at any time and lowered once per day. One study minute is one XP; every 300 XP is a new level.
+## XP and focus sessions
+1 XP per study minute, 2 after the day's goal. Past the free entertainment limit, a minute costs 2 XP.
+Focus sessions plan study and break blocks, and while studying only study apps, YouTube and PDF readers open
+(calls, alarms, keyboards and Settings always work). Quitting early waits 60 seconds and costs XP.
 
 ## Distraction guard (advanced mode)
 
