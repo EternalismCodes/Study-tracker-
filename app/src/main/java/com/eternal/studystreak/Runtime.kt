@@ -81,9 +81,20 @@ object PdfSeen {
     @Volatile private var pkg: String = ""
     @Volatile private var ts: Long = 0
 
-    fun mark(p: String) {
+    @Volatile private var name: String = ""
+
+    /** [title] is remembered, because readers hide the file name once you start scrolling. */
+    fun mark(p: String, title: String) {
         pkg = p
+        name = title
         ts = System.currentTimeMillis()
+    }
+
+    fun title(p: String): String? = if (recent(p) && name.isNotBlank()) name else null
+
+    /** Still reading it: keeps the memory alive for as long as the reader stays in front. */
+    fun touch(p: String) {
+        if (p == pkg && ts > 0L) ts = System.currentTimeMillis()
     }
 
     fun clear(p: String) {
@@ -121,6 +132,9 @@ object Engine {
     private var homes: Set<String>? = null
 
     val live = MutableStateFlow(Live())
+
+    /** PDFs already judged as study, so a later page with little text does not undo that. */
+    private val studyPdfs = ConcurrentHashMap<String, Result>()
 
     private fun homePackages(ctx: Context): Set<String> {
         homes?.let { return it }
@@ -210,10 +224,13 @@ object Engine {
                 // no classifier here: these apps do not offer study content
                 other = Hit("App", fgEff, label(ctx, fgEff), Result(Verdict.NOT_STUDY, "entertainment app", 5))
             } else if ((fgEff in p.pdfViewers && fgEff !in Known.mixedViewers) || PdfSeen.recent(fgEff)) {
-                val w = WindowState.recent(fgEff)
+                val w = WindowState.recent(fgEff) ?: PdfSeen.title(fgEff)?.let { it to "" }
                 if (p.advanced && w != null) {
+                    PdfSeen.touch(fgEff)
                     val known = PdfIndex.lookupAny(ctx, WindowState.allTexts(fgEff) + w.first)
-                    val r = known ?: Classifier.classify(w.first + " " + w.second, deep = true)
+                    var r = known ?: Classifier.classify(w.first + " " + w.second, deep = true)
+                    if (r.verdict == Verdict.STUDY) studyPdfs[w.first] = r
+                    else if (r.verdict == Verdict.UNKNOWN) r = studyPdfs[w.first] ?: r
                     val h = Hit("PDF", fgEff, w.first.take(90), r)
                     if (r.verdict != Verdict.NOT_STUDY) {
                         Chapters.notePdf(w.first, WindowState.allTexts(fgEff).joinToString(" "))

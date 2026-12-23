@@ -518,6 +518,9 @@ fun ActivityScreen(tick: Long) {
     val day = LocalDate.now().minusDays(offset.toLong()).toString()
     val rows = remember(tick, day) { Store.db.logs(day) }
     var picked by remember { mutableStateOf<LogRow?>(null) }
+    var selecting by remember { mutableStateOf(false) }
+    var selected by remember(day) { mutableStateOf(setOf<Long>()) }
+    var confirmDelete by remember { mutableStateOf(false) }
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -529,7 +532,25 @@ fun ActivityScreen(tick: Long) {
             Spacer(Modifier.height(10.dp))
             Segmented(listOf("Today", "Yesterday", "2 days ago"), offset) { offset = it }
             Spacer(Modifier.height(8.dp))
-            Text("Tap an entry if the app got it wrong. It learns from your corrections.", fontSize = 12.sp)
+            Text(
+                if (selecting) "Tap entries to select them." else "Tap an entry if the app got it wrong. It learns from your corrections.",
+                fontSize = 12.sp
+            )
+            if (rows.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = { selecting = !selecting; selected = emptySet() }) {
+                        Text(if (selecting) "Cancel" else "Select", fontWeight = FontWeight.Bold)
+                    }
+                    if (selecting) {
+                        TextButton(onClick = {
+                            selected = if (selected.size == rows.size) emptySet() else rows.map { it.id }.toSet()
+                        }) { Text("All") }
+                        TextButton(onClick = { confirmDelete = true }, enabled = selected.isNotEmpty()) {
+                            Text("Delete (${selected.size})", color = C.Pink, fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
+                }
+            }
         }
         if (rows.isEmpty()) {
             item {
@@ -542,8 +563,11 @@ fun ActivityScreen(tick: Long) {
         itemsIndexed(rows, key = { _, r -> r.id }) { i, r ->
             Pop(
                 Modifier.fillMaxWidth().appear(i),
-                color = if (r.study) Color(0xFFD9FFF6) else Color.White,
-                onClick = { picked = r }
+                color = if (r.id in selected) Color(0xFFFFD6E5) else if (r.study) Color(0xFFD9FFF6) else Color.White,
+                onClick = {
+                    if (selecting) selected = if (r.id in selected) selected - r.id else selected + r.id
+                    else picked = r
+                }
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Ic(kindIcon(r.kind), if (r.study) C.Purple else C.Pink, 30.dp)
@@ -567,6 +591,24 @@ fun ActivityScreen(tick: Long) {
                 Meter(r.score, showLabels = false, barHeight = 8.dp)
             }
         }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete ${selected.size} entries?") },
+            text = { Text("Their time comes out of that day, your XP and possibly your streak. This cannot be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    Store.db.deleteLogs(selected, Store.prefs.goalMin)
+                    selected = emptySet()
+                    selecting = false
+                    confirmDelete = false
+                    Store.bump()
+                }) { Text("Delete", color = C.Pink) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Keep") } }
+        )
     }
 
     picked?.let { r ->
@@ -946,15 +988,12 @@ fun SettingsScreen(resumes: Int) {
     var goalLocked by remember { mutableStateOf(!p.canLowerGoal) }
     var goalMsg by remember { mutableStateOf("") }
     var adv by remember { mutableStateOf(p.advanced) }
-    var unknownStudy by remember { mutableStateOf(p.unknownAsStudy) }
-    var pdfUnverified by remember { mutableStateOf(p.countUnverifiedPdf) }
     var topics by remember { mutableStateOf(p.topics) }
     var aiMode by remember { mutableIntStateOf(p.aiMode) }
     var provider by remember { mutableStateOf(p.llmProvider) }
     var base by remember { mutableStateOf(p.llmBase) }
     var model by remember { mutableStateOf(p.llmModel) }
     var apiKey by remember { mutableStateOf(p.apiKey) }
-    var webSearch by remember { mutableStateOf(p.webSearch) }
     var testing by remember { mutableStateOf(false) }
     var testMsg by remember { mutableStateOf("") }
     var guardYt by remember { mutableStateOf(p.guardYt) }
@@ -964,14 +1003,12 @@ fun SettingsScreen(resumes: Int) {
     var guardWeb by remember { mutableStateOf(p.guardWeb) }
     var webLimit by remember { mutableFloatStateOf(p.webLimitMin.toFloat()) }
     var limitMsg by remember { mutableStateOf("") }
-    var kwStudy by remember { mutableStateOf(p.customStudy) }
-    var kwOther by remember { mutableStateOf(p.customOther) }
 
     val usage = remember(resumes) { Perms.usage(ctx) }
     val notif = remember(resumes) { Perms.notifListener(ctx) }
     val acc = remember(resumes) { Perms.accessibility(ctx) }
     val batt = remember(resumes) { Perms.battery(ctx) }
-    val paused = p.guardPausedUntil > System.currentTimeMillis()
+    var showProvider by remember { mutableStateOf(false) }
 
     pendingImport?.let { uri ->
         AlertDialog(
@@ -1093,32 +1130,6 @@ fun SettingsScreen(resumes: Int) {
                         openSettings(ctx, Settings.ACTION_ACCESSIBILITY_SETTINGS)
                     }
                 }
-                SwitchRow(
-                    "Count unverified PDFs",
-                    "In basic mode the open file is unknown. On: PDF reader time counts as study. Off: it does not.",
-                    pdfUnverified
-                ) {
-                    pdfUnverified = it
-                    p.countUnverifiedPdf = it
-                }
-                SwitchRow(
-                    "Unsure counts as study",
-                    "When the meter stays in the middle, count the time as studying.",
-                    unknownStudy
-                ) {
-                    unknownStudy = it
-                    p.unknownAsStudy = it
-                    Classifier.clearCache()
-                }
-                SwitchRow(
-                    "Look up unknown channels online",
-                    "Free Wikipedia look-up, no key needed. Used when the meter is undecided.",
-                    webSearch
-                ) {
-                    webSearch = it
-                    p.webSearch = it
-                    Classifier.clearCache()
-                }
             }
         }
 
@@ -1134,7 +1145,10 @@ fun SettingsScreen(resumes: Int) {
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(AI_DESC[aiMode], fontSize = 12.sp)
-                Spacer(Modifier.height(10.dp))
+                TextButton(onClick = { showProvider = !showProvider }) {
+                    Text(if (showProvider) "Hide provider setup" else "Set up provider and key", fontWeight = FontWeight.Bold)
+                }
+                if (showProvider) {
                 Text("Provider (any OpenAI-compatible service works)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1222,10 +1236,8 @@ fun SettingsScreen(resumes: Int) {
                     Text(testMsg, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = C.Purple)
                 }
                 Spacer(Modifier.height(6.dp))
-                Text(
-                    "The AI must answer in a fixed format. Replies that are malformed, inconsistent, not about the item, low confidence or in conflict with strong local evidence are thrown away. Only the title or file name goes to the provider.",
-                    fontSize = 11.sp
-                )
+                Text("Only the title or file name goes to the provider.", fontSize = 11.sp)
+                }
             }
         }
 
@@ -1281,7 +1293,7 @@ fun SettingsScreen(resumes: Int) {
                         p.guardWeb = it
                     } else limitMsg = "You already loosened this limit today."
                 }
-                Text("Lower limits any time. Raising one, switching a block off or pausing the guard works once a day.", fontSize = 12.sp)
+                Text("Lower limits any time. Raising one or switching a block off works once a day.", fontSize = 12.sp)
                 if (limitMsg.isNotBlank()) Text(limitMsg, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = C.Pink)
                 if (guardWeb) {
                     Text("${webLimit.toInt()} minutes a day", fontWeight = FontWeight.Bold)
@@ -1296,47 +1308,6 @@ fun SettingsScreen(resumes: Int) {
                         colors = SliderDefaults.colors(thumbColor = C.Ink, activeTrackColor = C.Pink)
                     )
                 }
-                Spacer(Modifier.height(6.dp))
-                Button(
-                    onClick = {
-                        // a pause is extra time too, so it spends the day's one loosening
-                        if (paused) p.guardPausedUntil = 0L
-                        else if (p.useLoosen("yt")) p.guardPausedUntil = System.currentTimeMillis() + 10 * 60_000L
-                        else limitMsg = "You already loosened this limit today."
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = C.Ink, contentColor = Color.White)
-                ) { Text(if (paused) "Resume the guard" else "Pause the guard for 10 minutes") }
-                Spacer(Modifier.height(4.dp))
-                Text("Shorts are detected from the YouTube screen layout, so a YouTube update can change how reliable that is.", fontSize = 11.sp)
-            }
-        }
-
-        item {
-            Pop(Modifier.fillMaxWidth().appear(6)) {
-                SectionTitle(Icons.Rounded.Search, "My keywords")
-                Text("Comma separated. These count extra strongly.", fontSize = 12.sp)
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = kwStudy,
-                    onValueChange = {
-                        kwStudy = it
-                        p.customStudy = it
-                        Classifier.clearCache()
-                    },
-                    label = { Text("Study words (e.g. oneshot, pw, alakh)") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = kwOther,
-                    onValueChange = {
-                        kwOther = it
-                        p.customOther = it
-                        Classifier.clearCache()
-                    },
-                    label = { Text("Not-study words (e.g. vlog, gameplay)") },
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
         }
 

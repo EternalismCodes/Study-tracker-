@@ -458,7 +458,7 @@ class StudyAccessibilityService : AccessibilityService() {
                 val named = texts.take(if (mixed) 16 else 8).firstOrNull { it.contains(".pdf", ignoreCase = true) }
                 val viewerUi = mixed && (winCls.contains("pdf", ignoreCase = true) || ids.any { it.contains("pdf", ignoreCase = true) })
                 val t = named ?: (if (viewerUi) texts.firstOrNull { it.length > 3 } else null) ?: return
-                PdfSeen.mark(pkg)
+                PdfSeen.mark(pkg, t)
                 WindowState.set(pkg, t, texts.take(25).joinToString(" ").take(300), texts.toList())
                 return
             }
@@ -473,11 +473,24 @@ class StudyAccessibilityService : AccessibilityService() {
             var page: Pair<String, String>? = null
             if ((isPdfApp || pkg in Known.webApps) && texts.isNotEmpty()) {
                 val pdfName = texts.take(10).firstOrNull { it.contains(".pdf", ignoreCase = true) }
-                if (isPdfApp && (pkg !in p.pdfViewers || pkg in Known.mixedViewers) && pdfName == null &&
-                    !(pkg in Known.mixedViewers && winCls.contains("pdf", ignoreCase = true))) {
-                    PdfSeen.clear(pkg) // left the PDF
-                } else {
-                    val title = if (isPdfApp) pdfName ?: texts.first() else texts.first()
+                val mixedApp = pkg in Known.mixedViewers
+                val newScreen = ev.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                val viewerWindow = winCls.contains("pdf", ignoreCase = true)
+                var title: String? = texts.first()
+                if (isPdfApp) {
+                    val remembered = PdfSeen.title(pkg)
+                    title = when {
+                        pdfName != null -> pdfName
+                        // a different screen of Drive or Files without a file name: the PDF was closed
+                        mixedApp && newScreen && !viewerWindow -> null
+                        // scrolling hides the file name, so keep the one we saw
+                        remembered != null -> remembered
+                        mixedApp && !viewerWindow -> null
+                        else -> texts.first()
+                    }
+                    if (title == null) PdfSeen.clear(pkg) else PdfSeen.mark(pkg, title)
+                }
+                if (title != null) {
                     val body = texts.take(25).joinToString(" ").take(300)
                     WindowState.set(pkg, title, body, texts.toList())
                     page = title to body

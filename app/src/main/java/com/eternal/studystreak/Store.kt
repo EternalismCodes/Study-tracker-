@@ -33,6 +33,11 @@ object Store {
         prefs = Prefs(app)
         Classifier.init(db)
         Known.firstRun(app, prefs)
+        if (!prefs.slimDone) {
+            prefs.countUnverifiedPdf = true
+            prefs.guardPausedUntil = 0L
+            prefs.slimDone = true
+        }
         if (!prefs.dayFixDone) {
             try { db.repairDayKeys(prefs.goalMin) } catch (e: Exception) { /* best effort */ }
             prefs.dayFixDone = true

@@ -153,11 +153,11 @@ object Focus {
         p.focusBeatAt = now
     }
 
-    /** One minute of grace, then 2 XP per idle minute. Two idle hours abandon the session. */
+    /** 90 seconds of grace, then 1 XP per idle minute. Two idle hours abandon the session. */
     private fun charge(ms: Long) {
         val p = Store.prefs
         p.focusIdleMs = p.focusIdleMs + ms
-        val due = (((p.focusIdleMs / 1000L) - 60L).coerceAtLeast(0L) / 60L).toInt() * 2
+        val due = (((p.focusIdleMs / 1000L) - 90L).coerceAtLeast(0L) / 60L).toInt()
         if (due > p.focusCharged) {
             Xp.penalty(due - p.focusCharged)
             p.focusCharged = due

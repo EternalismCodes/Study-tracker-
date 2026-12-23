@@ -159,7 +159,7 @@ private fun FocusScreen(state: FocusState, second: Int) {
         )
         if (state.work) {
             Text(
-                "${clock(p.focusPickLeft)} left to choose  |  more than 1 min away costs XP",
+                "${clock(p.focusPickLeft)} left to choose  |  after 90 s away, 1 XP per min",
                 color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp
             )
             Spacer(Modifier.height(16.dp))
@@ -231,7 +231,7 @@ private fun RewardScreen() {
             Text("Your call. You have $balance XP.", color = Color.White)
             Spacer(Modifier.height(10.dp))
             val white = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF2B1659))
-            if (balance >= Xp.cost(600)) {
+            if (Xp.freeLeftSec() == 0 && balance >= Xp.cost(600)) {
                 Button(onClick = { Xp.buy(600); close() }, Modifier.fillMaxWidth(), colors = white) {
                     Text("Treat: 10 min entertainment (${Xp.cost(600)} XP)")
                 }
@@ -314,16 +314,18 @@ fun FocusCard(tick: Long) {
 fun WalletCard(tick: Long) {
     val balance = remember(tick) { Xp.balance() }
     val pass = remember(tick) { Store.prefs.passSec }
+    val free = remember(tick) { Xp.freeLeftSec() }
     Pop(Modifier.fillMaxWidth()) {
-        Text("$balance XP to spend", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = C.Ink)
-        Text(
-            "1 XP per study minute, 2 after today's goal. 1 minute of entertainment past your free limit costs ${Xp.PER_PAID_MIN} XP.",
-            fontSize = 12.sp
-        )
+        Text("$balance XP", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = C.Ink)
+        Text("1 XP per study minute, 2 after today's goal.", fontSize = 12.sp)
         if (pass > 0) Text("Bought time waiting: ${clock(pass)}", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(6.dp))
-        OutlinedButton(onClick = { Xp.buy(600) }, enabled = balance >= Xp.cost(600)) {
-            Text("Buy 10 min for ${Xp.cost(600)} XP")
+        if (free == 0) {
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(onClick = { Xp.buy(600) }, enabled = balance >= Xp.cost(600)) {
+                Text("Buy 10 min of entertainment for ${Xp.cost(600)} XP")
+            }
+        } else if (free != Int.MAX_VALUE) {
+            Text("${(free + 59) / 60} free entertainment min left today.", fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
     }
 }

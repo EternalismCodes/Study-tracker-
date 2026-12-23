@@ -348,6 +348,31 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "study.db", null, 5) {
         return out
     }
 
+    /** Removes entries and takes their time out of the day. Used-up entertainment time stays used. */
+    @Synchronized
+    fun deleteLogs(ids: Collection<Long>, goalMin: Int) {
+        val d = writableDatabase
+        val days = HashSet<String>()
+        for (id in ids) {
+            d.rawQuery("SELECT day, kind, title, verdict, seconds FROM log WHERE id = ?", arrayOf(id.toString())).use { c ->
+                if (c.moveToFirst()) {
+                    val day = c.getString(0)
+                    val column = if (c.getString(3) == "STUDY") "study_sec" else "other_sec"
+                    d.execSQL("UPDATE daily SET $column = MAX($column - ?, 0) WHERE day = ?", arrayOf<Any>(c.getInt(4), day))
+                    if (column == "study_sec") {
+                        d.execSQL(
+                            "DELETE FROM seg WHERE day = ? AND mode = ? AND label = ?",
+                            arrayOf<Any>(day, c.getString(1), c.getString(2))
+                        )
+                    }
+                    days.add(day)
+                }
+            }
+            d.execSQL("DELETE FROM log WHERE id = ?", arrayOf<Any>(id))
+        }
+        for (day in days) refreshHit(day, goalMin)
+    }
+
     /** User says an entry was actually (not) studying: move its time and rewrite the row. */
     @Synchronized
     fun correct(id: Long, newVerdict: String, goalMin: Int) {

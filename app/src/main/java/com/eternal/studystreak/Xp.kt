@@ -1,17 +1,22 @@
 package com.eternal.studystreak
 
-/** Spendable XP: 1 per study minute (2 once the day's goal is met) and focus bonuses, minus what was spent. */
+/** XP: 1 per study minute ever (2 once the day's goal is met) and focus bonuses, minus what was spent. */
 object Xp {
     const val PER_PAID_MIN = 2
 
     @Synchronized
     fun balance(): Int {
         val p = Store.prefs
-        val total = Store.db.totalStudySec()
-        // the wallet starts empty: time studied before it existed is level XP only
-        if (p.xpBaseSec < 0L) p.xpBaseSec = total
-        val earned = (total - p.xpBaseSec + p.xpBonusSec) / 60
+        val earned = (Store.db.totalStudySec() + p.xpBonusSec) / 60
         return (earned - p.xpSpent).toInt().coerceAtLeast(0)
+    }
+
+    /** Free entertainment seconds left today; nothing is for sale while there are any. */
+    fun freeLeftSec(): Int {
+        val p = Store.prefs
+        if (!p.guardYt || !p.advanced) return Int.MAX_VALUE
+        val used = Store.db.usage(java.time.LocalDate.now().toString(), "yt")
+        return (p.ytLimitMin * 60 - used).coerceAtLeast(0)
     }
 
     fun cost(sec: Int): Int = (sec + 59) / 60 * PER_PAID_MIN
