@@ -5,6 +5,8 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Handler
 import android.os.PowerManager
 import android.os.SystemClock
@@ -47,11 +49,13 @@ class FocusLock(
     }
 
     fun start() {
+        Attention.alert = { xp -> handler.post { fullScreenAlert(xp) } }
         handler.removeCallbacks(tick)
         handler.post(tick)
     }
 
     fun stop() {
+        Attention.alert = null
         handler.removeCallbacks(tick)
         hide()
     }
@@ -74,25 +78,50 @@ class FocusLock(
         s
     }
 
+    /** Calls, alarms, keyboards and permission prompts: the clock waits but nothing is charged. */
+    private val freePause: Set<String> by lazy {
+        val s = HashSet(
+            listOf(
+                "com.android.phone", "com.android.server.telecom", "com.android.incallui",
+                "com.google.android.dialer", "com.android.dialer", "com.android.emergency",
+                "com.google.android.deskclock", "com.android.deskclock",
+                "com.android.permissioncontroller", "com.google.android.permissioncontroller"
+            )
+        )
+        service.getSystemService(InputMethodManager::class.java).enabledInputMethodList.forEach { s.add(it.packageName) }
+        service.getSystemService(TelecomManager::class.java)?.defaultDialerPackage?.let { s.add(it) }
+        s
+    }
+
     /** Returns true while a session needs second-by-second attention. */
     private fun step(): Boolean {
+        val p = Store.prefs
+        if (Focus.state() != null && !p.trackingOn) Focus.quit()
+        val awake = service.getSystemService(PowerManager::class.java).isInteractive
+        val pkg = if (awake) frontPkg() else null
+        val p0 = pkg
+        val allowed = p0 != null && (p0 in Known.youtube || p0 in p.studyApps || p0 in p.pdfViewers ||
+            p0 in Known.pdfViewers || p0 in fileApps || (p0 in Known.mixedViewers && (PdfSeen.recent(p0) || viewerUi())))
+        val kind = when {
+            !awake -> Beat.IDLE
+            p0 == null || p0 in freePause -> Beat.HOLD
+            allowed -> Beat.RUN
+            else -> Beat.IDLE // StudyStreak, the home screen, settings or a closed app
+        }
+        Focus.beat(kind)
         val bonus = Focus.finishIfDone()
         if (bonus != null) {
             hide()
             toast(if (bonus > 0) "Focus session complete. +$bonus XP" else "Focus time is up. Study more of it next time to earn the bonus.")
         }
         val state = Focus.state()
-        val p = Store.prefs
-        if (state != null && !p.trackingOn) Focus.quit()
-        if (state == null || !state.work || !p.trackingOn ||
-            !service.getSystemService(PowerManager::class.java).isInteractive
-        ) {
+        Focus.setStudying(state?.work == true && kind == Beat.RUN)
+        if (state == null || !state.work || !awake || pkg == null || pkg in freePause) {
             hide()
             return state != null
         }
-        val pkg = frontPkg()
-        if (pkg == null || pkg in alwaysOpen) {
-            hide()
+        if (pkg in alwaysOpen) {
+            show("Focus paused. Open what you are studying.")
             return true
         }
         val youtube = pkg in Known.youtube
@@ -202,6 +231,45 @@ class FocusLock(
         lastHome = now
         service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
         toast(message)
+    }
+
+    private fun fullScreenAlert(xp: Int) {
+        val wm = service.getSystemService(WindowManager::class.java)
+        MediaControl.pause(null)
+        val t = TextView(service)
+        t.text = "Eyes back on your study\n\n-$xp XP"
+        t.textSize = 30f
+        t.typeface = Typeface.DEFAULT_BOLD
+        t.gravity = Gravity.CENTER
+        t.setTextColor(Color.WHITE)
+        t.setBackgroundColor(0xF7C2185B.toInt())
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        )
+        try {
+            wm.addView(t, lp)
+        } catch (e: Exception) {
+            return
+        }
+        val sound = try {
+            RingtoneManager.getRingtone(service, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))?.apply {
+                audioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
+                play()
+            }
+        } catch (e: Exception) {
+            null
+        }
+        handler.postDelayed({
+            sound?.stop()
+            try {
+                wm.removeView(t)
+            } catch (e: Exception) {
+                // already gone
+            }
+        }, 5000L)
     }
 
     private fun toast(message: String) = Toast.makeText(service, message, Toast.LENGTH_LONG).show()

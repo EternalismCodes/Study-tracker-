@@ -1,5 +1,7 @@
 package com.eternal.studystreak
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,6 +44,7 @@ fun FocusCard(tick: Long) {
     LaunchedEffect(Unit) {
         while (true) {
             delay(1000)
+            if (AppVisible.now) Focus.beat(Beat.IDLE) // time spent looking at this screen does not count
             Focus.finishIfDone()
             second++
         }
@@ -49,6 +52,13 @@ fun FocusCard(tick: Long) {
     val state = remember(tick, second) { Focus.state() }
     val plan = remember(tick) { Focus.plan() }
     var quitAt by remember { mutableIntStateOf(-1) }
+    var camera by remember { mutableStateOf(p.focusCamera) }
+    val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        camera = ok
+        p.focusCamera = ok
+    }
+    // restarts the camera check if Android dropped it and the session is still running
+    LaunchedEffect(state != null, camera) { if (state != null && camera && AppVisible.now) FocusCamService.start(ctx) }
 
     Pop(Modifier.fillMaxWidth(), color = C.Soft) {
         Text("Focus session", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = C.Ink)
@@ -58,6 +68,11 @@ fun FocusCard(tick: Long) {
                 fontSize = 40.sp, fontWeight = FontWeight.ExtraBold, color = C.Purple
             )
             Text("${clock(state.totalLeftSec)} left in total  |  ${clock(p.focusPickLeft)} choosing time", fontSize = 13.sp)
+            Text(
+                "Paused while you are here. Open what you are studying: the clock only runs there. " +
+                    "After 1 minute away, each minute costs 2 XP.",
+                fontSize = 12.sp, fontWeight = FontWeight.Bold, color = C.Pink
+            )
             Spacer(Modifier.height(8.dp))
             val wait = if (quitAt < 0) -1 else (quitAt + 60 - second).coerceAtLeast(0)
             when {
@@ -77,7 +92,7 @@ fun FocusCard(tick: Long) {
             Spacer(Modifier.height(8.dp))
             if (p.advanced && Perms.accessibility(ctx) && p.trackingOn) {
                 Button(
-                    onClick = { quitAt = -1; Focus.start(plan); second++ },
+                    onClick = { quitAt = -1; Focus.start(plan); FocusCamService.start(ctx); second++ },
                     colors = ButtonDefaults.buttonColors(containerColor = C.Purple, contentColor = Color.White)
                 ) { Text("Start and lock in") }
             } else {
@@ -88,6 +103,22 @@ fun FocusCard(tick: Long) {
                     Text("Start by itself in my usual study hours", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
                 Switch(checked = p.focusAuto, onCheckedChange = { p.focusAuto = it })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Camera attention check", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "One front-camera frame at random moments, checked on this phone and discarded. " +
+                            "Looking away 3 times in a row costs ${FocusCamService.PENALTY_XP} XP.",
+                        fontSize = 12.sp
+                    )
+                }
+                Switch(checked = camera, onCheckedChange = {
+                    if (!it) {
+                        camera = false
+                        p.focusCamera = false
+                    } else askCamera.launch(android.Manifest.permission.CAMERA)
+                })
             }
         }
     }
@@ -126,6 +157,7 @@ fun AutoFocusPrompt(resumes: Int) {
         }
         plan?.let {
             Focus.start(it)
+            if (AppVisible.now) FocusCamService.start(ctx)
             plan = null
         }
     }
@@ -134,7 +166,7 @@ fun AutoFocusPrompt(resumes: Int) {
             onDismissRequest = {},
             title = { Text("This is your study time") },
             text = { Text("A ${pl.totalMin} minute focus session starts in $left s: ${describe(pl)}.") },
-            confirmButton = { TextButton(onClick = { Focus.start(pl); plan = null }) { Text("Start now") } },
+            confirmButton = { TextButton(onClick = { Focus.start(pl); FocusCamService.start(ctx); plan = null }) { Text("Start now") } },
             dismissButton = { TextButton(onClick = { Focus.skip(); plan = null }) { Text("Skip, lose 5 XP") } }
         )
     }

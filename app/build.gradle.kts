@@ -58,4 +58,6 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     // On-device OCR (bundled model, works offline). Reads Hindi (Devanagari) and Latin text.
     implementation("com.google.mlkit:text-recognition-devanagari:16.0.1")
+    // On-device face detection for the optional focus attention check.
+    implementation("com.google.mlkit:face-detection:16.1.7")
 }

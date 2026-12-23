@@ -140,6 +140,18 @@ class Prefs(c: Context) {
     var focusDone: Int
         get() = sp.getInt("focusDone", 0)
         set(v) = edit { putInt("focusDone", v) }
+    var focusBeatAt: Long
+        get() = sp.getLong("focusBeatAt", 0L)
+        set(v) = edit { putLong("focusBeatAt", v) }
+    var focusIdleMs: Long
+        get() = sp.getLong("focusIdleMs", 0L)
+        set(v) = edit { putLong("focusIdleMs", v) }
+    var focusCharged: Int
+        get() = sp.getInt("focusCharged", 0)
+        set(v) = edit { putInt("focusCharged", v) }
+    var focusCamera: Boolean
+        get() = sp.getBoolean("focusCamera", false)
+        set(v) = edit { putBoolean("focusCamera", v) }
     var focusAuto: Boolean
         get() = sp.getBoolean("focusAuto", true)
         set(v) = edit { putBoolean("focusAuto", v) }

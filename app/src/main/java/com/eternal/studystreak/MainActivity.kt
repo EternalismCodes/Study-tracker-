@@ -39,6 +39,10 @@ import androidx.compose.ui.platform.LocalContext
 /** Incremented in onResume so permission status rows refresh after returning from system settings. */
 val resumeCounter = mutableIntStateOf(0)
 
+object AppVisible {
+    @Volatile var now = false
+}
+
 class MainActivity : ComponentActivity() {
     private val notifLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -54,9 +58,15 @@ class MainActivity : ComponentActivity() {
         setContent { StudyTheme { Gate() } }
     }
 
+    override fun onPause() {
+        AppVisible.now = false
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
         resumeCounter.intValue++
+        AppVisible.now = true
         TrackerService.start(this)
     }
 }

@@ -14,6 +14,9 @@ data class FocusPlan(val phases: List<Phase>, val pickSec: Int, val why: String)
     val workMin: Int get() = phases.filter { it.work }.sumOf { it.min }
 }
 
+/** RUN: studying, the clock moves. HOLD: call or alarm, paused for free. IDLE: paused and may cost XP. */
+enum class Beat { RUN, HOLD, IDLE }
+
 data class FocusState(val work: Boolean, val phaseLeftSec: Int, val totalLeftSec: Int)
 
 /** Plans and runs focus sessions. The session is wall-clock based and survives restarts. */
@@ -102,16 +105,74 @@ object Focus {
         p.focusPlan = plan.phases.joinToString(",") { "${it.min}${if (it.work) "w" else "b"}" }
         p.focusPickLeft = plan.pickSec
         p.focusStudiedSec = 0
+        p.focusIdleMs = 0L
+        p.focusCharged = 0
+        p.focusBeatAt = System.currentTimeMillis()
         p.focusTried = p.focusTried + 1
         p.focusStart = System.currentTimeMillis()
     }
 
-    fun state(): FocusState? {
+    @Volatile private var studying = false
+    @Volatile private var studyingAt = 0L
+
+    fun setStudying(v: Boolean) {
+        studying = v
+        studyingAt = System.currentTimeMillis()
+    }
+
+    /** A work block is running and a study app is in front right now. */
+    fun studyingNow(): Boolean = studying && System.currentTimeMillis() - studyingAt < 8_000L && working()
+
+    /**
+     * Session time only moves while studying: otherwise the start is pushed forward by the time that passed.
+     * A gap of more than 10 seconds means the phone was asleep, which counts as idle.
+     */
+    @Synchronized
+    fun beat(kind: Beat) {
+        val p = Store.prefs
+        if (p.focusStart <= 0L) return
+        val now = System.currentTimeMillis()
+        val last = p.focusBeatAt
+        val gap = now - last
+        if (last <= 0L || gap <= 0L) {
+            p.focusBeatAt = now
+            return
+        }
+        if (gap < 500L) return
+        val then = state(last)
+        val asleep = gap > 10_000L
+        if (then != null && (asleep || kind != Beat.RUN)) {
+            // time left in a break still passes normally
+            val paused = if (then.work) gap else gap - then.phaseLeftSec * 1000L
+            if (paused > 0L) {
+                p.focusStart = p.focusStart + paused
+                if (asleep || kind == Beat.IDLE) charge(paused)
+            }
+        }
+        p.focusBeatAt = now
+    }
+
+    /** One minute of grace, then 2 XP per idle minute. Two idle hours abandon the session. */
+    private fun charge(ms: Long) {
+        val p = Store.prefs
+        p.focusIdleMs = p.focusIdleMs + ms
+        val due = (((p.focusIdleMs / 1000L) - 60L).coerceAtLeast(0L) / 60L).toInt() * 2
+        if (due > p.focusCharged) {
+            Xp.penalty(due - p.focusCharged)
+            p.focusCharged = due
+        }
+        if (p.focusIdleMs > 2 * 3600_000L) {
+            p.focusStart = 0L
+            p.focusEndedAt = System.currentTimeMillis()
+        }
+    }
+
+    fun state(at: Long = System.currentTimeMillis()): FocusState? {
         val start = Store.prefs.focusStart
         if (start <= 0L) return null
         val list = phases()
         val total = list.sumOf { it.min } * 60
-        val gone = ((System.currentTimeMillis() - start) / 1000L).toInt().coerceAtLeast(0)
+        val gone = ((at - start) / 1000L).toInt().coerceAtLeast(0)
         if (gone >= total) return null
         var acc = 0
         for (ph in list) {
@@ -129,6 +190,7 @@ object Focus {
     @Synchronized
     fun finishIfDone(): Int? {
         val p = Store.prefs
+        if (p.focusStart > 0L && System.currentTimeMillis() - p.focusBeatAt > 10_000L) beat(Beat.IDLE)
         if (p.focusStart <= 0L || state() != null) return null
         val work = phases().filter { it.work }.sumOf { it.min }
         var bonus = 0
