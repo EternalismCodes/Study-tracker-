@@ -9,9 +9,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
 
-/** Does this classification count as study time under the user's "unsure" setting? */
+/** Only a clear study verdict counts; unsure items are asked about instead. */
 fun counts(r: Result, p: Prefs): Boolean =
-    r.verdict == Verdict.STUDY || (r.verdict == Verdict.UNKNOWN && p.unknownAsStudy)
+    r.verdict == Verdict.STUDY
 
 /** What the media sessions of the phone are playing right now (fed by MediaListener). */
 /** Wakes the tracker loop early (screen on, something started playing) so idle sleeping loses nothing. */
@@ -250,7 +250,8 @@ object Engine {
                     } else {
                         "A PDF reader is open, but its title could not be read. Check that the Accessibility service is on."
                     }
-                    if (p.countUnverifiedPdf) {
+                    // with Advanced mode on, a PDF that cannot be identified never counts
+                    if (!p.advanced && p.countUnverifiedPdf) {
                         study = Hit(
                             "PDF", fgEff, "PDF in ${label(ctx, fgEff)} (unverified)",
                             Result(Verdict.STUDY, "unverified", 70)
