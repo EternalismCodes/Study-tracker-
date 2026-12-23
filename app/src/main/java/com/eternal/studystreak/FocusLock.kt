@@ -114,6 +114,7 @@ class FocusLock(
             hide()
             toast(if (bonus > 0) "Focus session complete. +$bonus XP" else "Focus time is up. Study more of it next time to earn the bonus.")
         }
+        if (bonus != null) openReward()
         val state = Focus.state()
         Focus.setStudying(state?.work == true && kind == Beat.RUN)
         if (state == null || !state.work || !awake || pkg == null || pkg in freePause) {
@@ -231,6 +232,18 @@ class FocusLock(
         lastHome = now
         service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
         toast(message)
+    }
+
+    /** Brings StudyStreak forward so the finished session gets its moment. */
+    private fun openReward() {
+        try {
+            service.startActivity(
+                android.content.Intent(service, MainActivity::class.java)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (e: Exception) {
+            // it shows the next time the app is opened
+        }
     }
 
     private fun fullScreenAlert(xp: Int) {

@@ -152,6 +152,19 @@ class Prefs(c: Context) {
     var focusCamera: Boolean
         get() = sp.getBoolean("focusCamera", false)
         set(v) = edit { putBoolean("focusCamera", v) }
+    /** A finished session still waiting to be celebrated. */
+    var focusReward: Boolean
+        get() = sp.getBoolean("focusReward", false)
+        set(v) = edit { putBoolean("focusReward", v) }
+    var focusRewardXp: Int
+        get() = sp.getInt("focusRewardXp", 0)
+        set(v) = edit { putInt("focusRewardXp", v) }
+    var focusRewardMin: Int
+        get() = sp.getInt("focusRewardMin", 0)
+        set(v) = edit { putInt("focusRewardMin", v) }
+    var focusHiddenUntil: Long
+        get() = sp.getLong("focusHiddenUntil", 0L)
+        set(v) = edit { putLong("focusHiddenUntil", v) }
     var focusAuto: Boolean
         get() = sp.getBoolean("focusAuto", true)
         set(v) = edit { putBoolean("focusAuto", v) }

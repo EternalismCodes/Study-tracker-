@@ -58,7 +58,8 @@ object Focus {
         return lengths.sorted()[lengths.size / 2].toInt()
     }
 
-    fun plan(): FocusPlan {
+    /** [minutes] overrides the suggested length when the user picks their own. */
+    fun plan(minutes: Int? = null): FocusPlan {
         val p = Store.prefs
         val segs = history(30)
         val measured = typicalStretch(segs)
@@ -73,7 +74,7 @@ object Focus {
         var len = stretch * 1.6 * (0.8 + 0.4 * affinity) * (0.7 + 0.45 * completion)
         if (hour >= 23 || hour < 5) len *= 0.7
         len = minOf(len, left + 10.0).coerceIn(15.0, 120.0)
-        val total = (len / 5).roundToInt() * 5
+        val total = minutes ?: ((len / 5).roundToInt() * 5)
 
         val block = stretch.coerceIn(20, 45)
         val phases = ArrayList<Phase>()
@@ -200,6 +201,9 @@ object Focus {
             p.xpBonusSec = p.xpBonusSec + bonus * 60
             p.focusDone = p.focusDone + 1
         }
+        p.focusRewardXp = bonus
+        p.focusRewardMin = p.focusStudiedSec / 60
+        p.focusReward = true
         p.focusStart = 0L
         p.focusEndedAt = System.currentTimeMillis()
         return bonus

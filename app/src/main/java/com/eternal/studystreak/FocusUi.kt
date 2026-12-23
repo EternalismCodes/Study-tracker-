@@ -29,6 +29,33 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material3.FilterChip
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import kotlinx.coroutines.delay
 
 private fun clock(sec: Int) = "%d:%02d".format(sec / 60, sec % 60)
@@ -36,10 +63,10 @@ private fun clock(sec: Int) = "%d:%02d".format(sec / 60, sec % 60)
 private fun describe(plan: FocusPlan) =
     plan.phases.joinToString(", then ") { "${it.min} min ${if (it.work) "study" else "break"}" }
 
+/** Full-screen timer while a session runs, then a one-off reward screen. Sits above the tabs. */
 @Composable
-fun FocusCard(tick: Long) {
-    val ctx = LocalContext.current
-    val p = Store.prefs
+fun FocusHost() {
+    val tick by Store.changed.collectAsState()
     var second by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -50,76 +77,235 @@ fun FocusCard(tick: Long) {
         }
     }
     val state = remember(tick, second) { Focus.state() }
-    val plan = remember(tick) { Focus.plan() }
+    val reward = remember(tick, second) { Store.prefs.focusReward }
+    if (state != null) FocusScreen(state, second) else if (reward) RewardScreen()
+}
+
+private fun launchables(c: android.content.Context): List<Pair<String, android.content.Intent>> {
+    val pm = c.packageManager
+    val p = Store.prefs
+    fun entry(pkg: String): Pair<String, android.content.Intent>? {
+        val i = pm.getLaunchIntentForPackage(pkg) ?: return null
+        val name = try {
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        } catch (e: Exception) {
+            pkg
+        }
+        return name to i
+    }
+    val youtube = Known.youtube.firstNotNullOfOrNull { entry(it) }
+    val readers = (listOf("com.google.android.apps.docs") + p.pdfViewers).distinct().mapNotNull { entry(it) }.take(2)
+    val apps = p.studyApps.mapNotNull { entry(it) }.take(2)
+    return (listOfNotNull(youtube) + readers + apps).distinctBy { it.first }
+}
+
+/** Covers everything and swallows touches so the tabs behind stay out of reach. */
+private fun Modifier.fullScreen(colors: List<Color>) = this
+    .fillMaxSize()
+    .background(Brush.verticalGradient(colors))
+    .clickable(interactionSource = MutableInteractionSource(), indication = null) {}
+
+@Composable
+private fun FocusScreen(state: FocusState, second: Int) {
+    val ctx = LocalContext.current
+    val p = Store.prefs
+    val total = remember(p.focusPlan) {
+        p.focusPlan.split(",").sumOf { it.dropLast(1).toIntOrNull() ?: 0 } * 60
+    }.coerceAtLeast(1)
+    val targets = remember { launchables(ctx) }
     var quitAt by remember { mutableIntStateOf(-1) }
+    var camera by remember { mutableStateOf(p.focusCamera) }
+    BackHandler {}
+    // restarts the camera check if Android dropped it and the session is still running
+    LaunchedEffect(camera) { if (camera && AppVisible.now) FocusCamService.start(ctx) }
+    val progress by animateFloatAsState(1f - state.totalLeftSec / total.toFloat(), tween(900), label = "focus")
+    val glow by rememberInfiniteTransition(label = "glow").animateFloat(
+        0.10f, 0.28f, infiniteRepeatable(tween(2200), RepeatMode.Reverse), label = "alpha"
+    )
+    val accent = if (state.work) Color(0xFFB18CFF) else Color(0xFF5EEAD4)
+
+    Column(
+        Modifier.fullScreen(listOf(Color(0xFF140F2B), Color(0xFF2B1659))).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            if (state.work) "FOCUS" else "BREAK", color = accent,
+            fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, letterSpacing = 6.sp
+        )
+        Spacer(Modifier.height(24.dp))
+        Box(Modifier.size(280.dp), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.fillMaxSize()) {
+                val w = 16.dp.toPx()
+                val tl = Offset(w * 1.5f, w * 1.5f)
+                val sz = Size(size.width - w * 3, size.height - w * 3)
+                drawCircle(accent.copy(alpha = glow), radius = size.minDimension / 2)
+                drawCircle(Color(0xFF140F2B), radius = size.minDimension / 2 - w)
+                drawArc(Color.White.copy(alpha = 0.10f), -90f, 360f, false, tl, sz, style = Stroke(w, cap = StrokeCap.Round))
+                drawArc(
+                    Brush.sweepGradient(listOf(accent, Color(0xFFFF4D8D), accent)), -90f, 360f * progress, false,
+                    tl, sz, style = Stroke(w, cap = StrokeCap.Round)
+                )
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(clock(state.phaseLeftSec), color = Color.White, fontSize = 62.sp, fontWeight = FontWeight.Light)
+                Text("${clock(state.totalLeftSec)} in total", color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp)
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+        Text(
+            if (state.work) "Paused here. It runs while you study." else "Stretch, drink water, look far away.",
+            color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp
+        )
+        if (state.work) {
+            Text(
+                "${clock(p.focusPickLeft)} left to choose  |  more than 1 min away costs XP",
+                color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp
+            )
+            Spacer(Modifier.height(16.dp))
+            targets.forEach { (name, intent) ->
+                Button(
+                    onClick = { ctx.startActivity(intent) },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF2B1659))
+                ) { Text("Open $name", fontWeight = FontWeight.ExtraBold) }
+                Spacer(Modifier.height(6.dp))
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        val wait = if (quitAt < 0) -1 else (quitAt + 60 - second).coerceAtLeast(0)
+        val faint = Color.White.copy(alpha = 0.6f)
+        when {
+            wait < 0 -> TextButton(onClick = { quitAt = second }) { Text("Quit early", color = faint) }
+            wait > 0 -> TextButton(onClick = { quitAt = -1 }) { Text("Think it over: $wait s. Tap to keep going", color = faint) }
+            else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { Focus.quit(); quitAt = -1 }) { Text("Quit, lose ${Focus.quitCost()} XP", color = Color(0xFFFF8AB5)) }
+                TextButton(onClick = { quitAt = -1 }) { Text("Keep going", color = Color.White) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RewardScreen() {
+    val ctx = LocalContext.current
+    val p = Store.prefs
+    val xp = p.focusRewardXp
+    val balance = Xp.balance()
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val pop by animateFloatAsState(
+        if (shown) 1f else 0.2f, spring(dampingRatio = 0.45f, stiffness = 180f), label = "pop"
+    )
+    val fall by rememberInfiniteTransition(label = "confetti").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(3200, easing = LinearEasing)), label = "fall"
+    )
+    fun close() {
+        p.focusReward = false
+        p.focusHiddenUntil = System.currentTimeMillis() + 3 * 3600_000L
+    }
+    BackHandler { close() }
+
+    Box(Modifier.fullScreen(listOf(Color(0xFF7C3AED), Color(0xFFFF4D8D))), contentAlignment = Alignment.Center) {
+        if (xp > 0) Canvas(Modifier.fillMaxSize()) {
+            val colors = listOf(Color(0xFFFFD84D), Color(0xFF5EEAD4), Color.White, Color(0xFFFFA63D))
+            for (i in 0 until 60) {
+                val x = size.width * ((i * 37 % 101) / 101f)
+                val y = size.height * ((fall + i * 29 % 97 / 97f) % 1f)
+                drawCircle(colors[i % colors.size], (4 + i % 4 * 2).dp.toPx() / 2, Offset(x, y))
+            }
+        }
+        Column(Modifier.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Ic(Icons.Rounded.EmojiEvents, Color(0xFFFFD84D), 140.dp, Modifier.scale(pop))
+            Spacer(Modifier.height(12.dp))
+            Text(
+                if (xp > 0) "Session complete" else "Session over", color = Color.White,
+                fontSize = 30.sp, fontWeight = FontWeight.ExtraBold
+            )
+            Text(
+                if (xp > 0) "${p.focusRewardMin} min studied  |  +$xp bonus XP"
+                else "${p.focusRewardMin} min studied. Study a bit more of it next time to earn the bonus.",
+                color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(24.dp))
+            Text("Your call. You have $balance XP.", color = Color.White)
+            Spacer(Modifier.height(10.dp))
+            val white = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF2B1659))
+            if (balance >= Xp.cost(600)) {
+                Button(onClick = { Xp.buy(600); close() }, Modifier.fillMaxWidth(), colors = white) {
+                    Text("Treat: 10 min entertainment (${Xp.cost(600)} XP)")
+                }
+            }
+            Button(
+                onClick = { p.focusReward = false; Focus.start(Focus.plan(15)); FocusCamService.start(ctx) },
+                Modifier.fillMaxWidth(), colors = white
+            ) { Text("One more quick round (15 min)") }
+            TextButton(onClick = { close() }) { Text("Done for now", color = Color.White, fontWeight = FontWeight.ExtraBold) }
+        }
+    }
+}
+
+/** A small offer on Home. It can be waved away, and it steps aside after a session. */
+@Composable
+fun FocusCard(tick: Long) {
+    val ctx = LocalContext.current
+    val p = Store.prefs
+    val hidden = remember(tick) { System.currentTimeMillis() < p.focusHiddenUntil }
+    if (hidden) {
+        TextButton(onClick = { p.focusHiddenUntil = 0L }) { Text("Start a focus session", fontWeight = FontWeight.Bold) }
+        return
+    }
+    val suggested = remember(tick) { Focus.plan() }
+    var chosen by remember { mutableStateOf<Int?>(null) }
+    val plan = remember(tick, chosen) { chosen?.let { Focus.plan(it) } ?: suggested }
     var camera by remember { mutableStateOf(p.focusCamera) }
     val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         camera = ok
         p.focusCamera = ok
     }
-    // restarts the camera check if Android dropped it and the session is still running
-    LaunchedEffect(state != null, camera) { if (state != null && camera && AppVisible.now) FocusCamService.start(ctx) }
 
     Pop(Modifier.fillMaxWidth(), color = C.Soft) {
-        Text("Focus session", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = C.Ink)
-        if (state != null) {
-            Text(
-                (if (state.work) "Study " else "Break ") + clock(state.phaseLeftSec),
-                fontSize = 40.sp, fontWeight = FontWeight.ExtraBold, color = C.Purple
-            )
-            Text("${clock(state.totalLeftSec)} left in total  |  ${clock(p.focusPickLeft)} choosing time", fontSize = 13.sp)
-            Text(
-                "Paused while you are here. Open what you are studying: the clock only runs there. " +
-                    "After 1 minute away, each minute costs 2 XP.",
-                fontSize = 12.sp, fontWeight = FontWeight.Bold, color = C.Pink
-            )
-            Spacer(Modifier.height(8.dp))
-            val wait = if (quitAt < 0) -1 else (quitAt + 60 - second).coerceAtLeast(0)
-            when {
-                wait < 0 -> OutlinedButton(onClick = { quitAt = second }) { Text("Quit early") }
-                wait > 0 -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Think it over: $wait s", fontWeight = FontWeight.Bold)
-                    TextButton(onClick = { quitAt = -1 }) { Text("Keep going") }
-                }
-                else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { Focus.quit(); quitAt = -1; second++ }) { Text("Quit, lose ${Focus.quitCost()} XP") }
-                    TextButton(onClick = { quitAt = -1 }) { Text("Keep going") }
-                }
+        Text("Ready to focus?", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = C.Ink)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(null to "Suggested", 15 to "15", 25 to "25", 50 to "50").forEach { (min, label) ->
+                FilterChip(selected = chosen == min, onClick = { chosen = min }, label = { Text(label) })
+            }
+        }
+        Text("${plan.totalMin} minutes: ${describe(plan)}", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        Text("${clock(plan.pickSec)} to choose what to study. ${plan.why}", fontSize = 12.sp)
+        Spacer(Modifier.height(8.dp))
+        if (p.advanced && Perms.accessibility(ctx) && p.trackingOn) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { Focus.start(plan); FocusCamService.start(ctx) },
+                    colors = ButtonDefaults.buttonColors(containerColor = C.Purple, contentColor = Color.White)
+                ) { Text("Start") }
+                TextButton(onClick = { p.focusHiddenUntil = System.currentTimeMillis() + 3 * 3600_000L }) { Text("Not now") }
             }
         } else {
-            Text("${plan.totalMin} minutes: ${describe(plan)}", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            Text("${clock(plan.pickSec)} to choose what to study. ${plan.why}", fontSize = 12.sp)
-            Spacer(Modifier.height(8.dp))
-            if (p.advanced && Perms.accessibility(ctx) && p.trackingOn) {
-                Button(
-                    onClick = { quitAt = -1; Focus.start(plan); FocusCamService.start(ctx); second++ },
-                    colors = ButtonDefaults.buttonColors(containerColor = C.Purple, contentColor = Color.White)
-                ) { Text("Start and lock in") }
-            } else {
-                Text("Needs Advanced mode and the Accessibility service (Settings).", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("Needs Advanced mode and the Accessibility service (Settings).", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Start by itself in my usual study hours", fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Start by itself in my usual study hours", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
-                Switch(checked = p.focusAuto, onCheckedChange = { p.focusAuto = it })
+            Switch(checked = p.focusAuto, onCheckedChange = { p.focusAuto = it })
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Camera attention check", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "One front-camera frame at random moments, checked on this phone and discarded. " +
+                        "Looking away 3 times in a row costs ${FocusCamService.PENALTY_XP} XP.",
+                    fontSize = 12.sp
+                )
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Camera attention check", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        "One front-camera frame at random moments, checked on this phone and discarded. " +
-                            "Looking away 3 times in a row costs ${FocusCamService.PENALTY_XP} XP.",
-                        fontSize = 12.sp
-                    )
-                }
-                Switch(checked = camera, onCheckedChange = {
-                    if (!it) {
-                        camera = false
-                        p.focusCamera = false
-                    } else askCamera.launch(android.Manifest.permission.CAMERA)
-                })
-            }
+            Switch(checked = camera, onCheckedChange = {
+                if (!it) {
+                    camera = false
+                    p.focusCamera = false
+                } else askCamera.launch(android.Manifest.permission.CAMERA)
+            })
         }
     }
 }
