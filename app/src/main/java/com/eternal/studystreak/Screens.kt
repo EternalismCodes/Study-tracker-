@@ -508,6 +508,7 @@ fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String
 private fun kindIcon(kind: String): ImageVector = when (kind) {
     "YouTube" -> Icons.Rounded.PlayCircle
     "PDF" -> Icons.Rounded.PictureAsPdf
+    "Book" -> Icons.Rounded.School
     "Web" -> Icons.Rounded.Language
     else -> Icons.Rounded.PhoneAndroid
 }

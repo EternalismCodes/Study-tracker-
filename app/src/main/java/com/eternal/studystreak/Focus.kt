@@ -101,10 +101,15 @@ object Focus {
         Phase(it.endsWith("w"), n)
     }
 
-    fun start(plan: FocusPlan) {
+    fun start(plan: FocusPlan, ultra: Int = 0) {
         val p = Store.prefs
         p.focusPlan = plan.phases.joinToString(",") { "${it.min}${if (it.work) "w" else "b"}" }
         p.focusPickLeft = plan.pickSec
+        p.focusUltra = ultra
+        if (ultra != 0) {
+            Ultra.endedBecause = ""
+            Ultra.reset()
+        }
         p.focusStudiedSec = 0
         p.focusIdleMs = 0L
         p.focusCharged = 0
@@ -217,6 +222,18 @@ object Focus {
         Xp.penalty(quitCost())
         p.focusStart = 0L
         p.focusEndedAt = System.currentTimeMillis()
+    }
+
+    /** Ultra focus gave up on the session: no bonus, and the XP cost of quitting (at least 20). */
+    @Synchronized
+    fun fail(): Int {
+        val p = Store.prefs
+        if (state() == null) return 0
+        val cost = maxOf(20, quitCost())
+        Xp.penalty(cost)
+        p.focusStart = 0L
+        p.focusEndedAt = System.currentTimeMillis()
+        return cost
     }
 
     /** Skipping the automatic start also costs XP and buys 30 quiet minutes. */

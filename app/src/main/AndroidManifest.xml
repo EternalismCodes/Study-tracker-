@@ -17,6 +17,9 @@
 
     <queries>
         <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
@@ -52,6 +55,11 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="study_time_tracking" />
         </service>
+
+        <service
+            android:name=".UltraService"
+            android:exported="false"
+            android:foregroundServiceType="camera" />
 
         <service
             android:name=".FocusCamService"

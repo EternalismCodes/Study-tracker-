@@ -143,6 +143,16 @@ class Prefs(c: Context) {
     var slimDone: Boolean
         get() = sp.getBoolean("slimDone", false)
         set(v) = edit { putBoolean("slimDone", v) }
+    /** 0 normal session, 1 ultra on screen, 2 ultra with paper books. */
+    var focusUltra: Int
+        get() = sp.getInt("focusUltra", 0)
+        set(v) = edit { putInt("focusUltra", v) }
+    var focusNotes: String
+        get() = sp.getString("focusNotes", "[]") ?: "[]"
+        set(v) = edit { putString("focusNotes", v) }
+    var booksUpdated: Boolean
+        get() = sp.getBoolean("books2026", false)
+        set(v) = edit { putBoolean("books2026", v) }
     var focusBeatAt: Long
         get() = sp.getLong("focusBeatAt", 0L)
         set(v) = edit { putLong("focusBeatAt", v) }

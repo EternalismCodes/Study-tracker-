@@ -32,6 +32,7 @@ class FocusLock(
     private val closeShorts: (String) -> Unit
 ) {
     private var overlay: TextView? = null
+    private val ultra = UltraOverlay(service)
     private var lastHome = 0L
     private var lastShortsClose = 0L
     private var studyUntil = 0L
@@ -56,6 +57,7 @@ class FocusLock(
 
     fun stop() {
         Attention.alert = null
+        ultra.hide()
         handler.removeCallbacks(tick)
         hide()
     }
@@ -97,6 +99,18 @@ class FocusLock(
     private fun step(): Boolean {
         val p = Store.prefs
         if (Focus.state() != null && !p.trackingOn) Focus.quit()
+        ultra.render()
+        // paper books: no app is locked, and the camera service runs the clock
+        if (p.focusUltra == Ultra.PAPER && Focus.state() != null) {
+            hide()
+            return true
+        }
+        // while an ultra question is up nothing is enforced and the clock waits (the note box takes focus)
+        if (p.focusUltra == Ultra.SCREEN && Ultra.alerting && Focus.state() != null) {
+            Focus.beat(Beat.HOLD)
+            hide()
+            return true
+        }
         val awake = service.getSystemService(PowerManager::class.java).isInteractive
         val pkg = if (awake) frontPkg() else null
         val p0 = pkg

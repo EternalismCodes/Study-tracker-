@@ -229,8 +229,13 @@ object Chapters {
 
     // ---------------------------------------------------------------- NCERT file codes (jesc101.pdf)
 
-    private val ncertCode = Regex("(?<![a-z0-9])([f-l])e(sc|ph|ch|bo|mh)([1-3])(\\d{2})(?![0-9])")
-    private val part1Count = mapOf("11Physics" to 8, "11Chemistry" to 7, "12Physics" to 8, "12Chemistry" to 5, "12Maths" to 6)
+    private val ncertCode = Regex("(?<![a-z0-9])([f-l])e(sc|ph|ch|bo|mh|cu|gp)([1-3])(\\d{2})(?![0-9])")
+
+    /** Chapters in the first volume of two-part books: part 2 files restart at chapter 1. */
+    private val part1Count = mapOf(
+        "7Maths" to 8, "8Maths" to 7, "9Maths" to 8,
+        "11Physics" to 7, "11Chemistry" to 6, "12Physics" to 8, "12Chemistry" to 5, "12Maths" to 6
+    )
 
     /** NCERT's own file names: class letter (f=6 ... l=12), "e", subject, book part, two-digit chapter. */
     private fun fromCode(name: String): ChapTag? {
@@ -240,8 +245,8 @@ object Chapters {
         val part = m.groupValues[3].toInt()
         var no = m.groupValues[4].toInt()
         val subject = when {
-            cls <= 10 && sub == "sc" -> "Science"
-            cls <= 10 && sub == "mh" -> "Maths"
+            cls <= 10 && (sub == "sc" || sub == "cu") -> "Science"
+            cls <= 10 && (sub == "mh" || sub == "gp") -> "Maths"
             cls >= 11 && sub == "ph" -> "Physics"
             cls >= 11 && sub == "ch" -> "Chemistry"
             cls >= 11 && sub == "bo" -> "Biology"

@@ -33,6 +33,11 @@ object Store {
         prefs = Prefs(app)
         Classifier.init(db)
         Known.firstRun(app, prefs)
+        if (!prefs.booksUpdated) {
+            // chapter tags cached from the old textbooks would point at chapters that no longer exist
+            try { db.chapClear() } catch (e: Exception) { /* nothing cached */ }
+            prefs.booksUpdated = true
+        }
         if (!prefs.slimDone) {
             prefs.countUnverifiedPdf = true
             prefs.guardPausedUntil = 0L

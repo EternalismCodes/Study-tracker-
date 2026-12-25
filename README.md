@@ -56,6 +56,18 @@ The streak runs on a rolling clock, from the last time you reached your daily go
 
 The goal, and the web and entertainment limits, can be tightened any time but loosened only once a day.
 
+## Ultra focus
+
+A focus session with the front camera open from start to end. Sit on a chair with the phone in front of you, face well lit.
+
+- **On screen:** study with YouTube or PDFs as usual (needs Advanced mode and Accessibility).
+- **Paper books:** the phone stays on StudyStreak and your book stays on the desk. The app learns where your head points while you read and counts that time. It cannot see the book itself.
+- Looking away for 10 seconds brings a voice and on-screen reminder with **Okay** or **Note my thought** (notes are listed in Insights). After 4 unanswered reminders the session ends and costs XP.
+- No face for 10 seconds asks **Are you there?** Yes waits until the camera can see you; No ends the session and costs XP.
+- Ending this way costs at least 20 XP. Frames are checked on the phone and never saved.
+
+Chapter matching uses the NCERT books current in 2026-27 (new books for classes 6 to 9).
+
 ## XP and focus sessions
 1 XP per study minute, 2 after the day's goal. Past the free entertainment limit, a minute costs 2 XP.
 Focus sessions plan study and break blocks, and while studying only study apps, YouTube and PDF readers open

@@ -71,14 +71,19 @@ fun FocusHost() {
     LaunchedEffect(Unit) {
         while (true) {
             delay(1000)
-            if (AppVisible.now) Focus.beat(Beat.IDLE) // time spent looking at this screen does not count
+            if (AppVisible.now && Store.prefs.focusUltra != Ultra.PAPER) {
+                Focus.beat(if (Store.prefs.focusUltra != 0 && Ultra.alerting) Beat.HOLD else Beat.IDLE)
+            } // time spent looking at this screen does not count
             Focus.finishIfDone()
             second++
         }
     }
     val state = remember(tick, second) { Focus.state() }
     val reward = remember(tick, second) { Store.prefs.focusReward }
-    if (state != null) FocusScreen(state, second) else if (reward) RewardScreen()
+    if (state != null) {
+        if (Store.prefs.focusUltra == Ultra.PAPER) PaperScreen(state, second) else FocusScreen(state, second)
+        UltraAlerts()
+    } else if (reward) RewardScreen()
 }
 
 private fun launchables(c: android.content.Context): List<Pair<String, android.content.Intent>> {
@@ -117,7 +122,11 @@ private fun FocusScreen(state: FocusState, second: Int) {
     var camera by remember { mutableStateOf(p.focusCamera) }
     BackHandler {}
     // restarts the camera check if Android dropped it and the session is still running
-    LaunchedEffect(camera) { if (camera && AppVisible.now) FocusCamService.start(ctx) }
+    LaunchedEffect(camera) {
+        // ultra focus has its own, continuous camera; the two must not fight over it
+        if (p.focusUltra != 0) UltraService.start(ctx)
+        else if (camera && AppVisible.now) FocusCamService.start(ctx)
+    }
     val progress by animateFloatAsState(1f - state.totalLeftSec / total.toFloat(), tween(900), label = "focus")
     val glow by rememberInfiniteTransition(label = "glow").animateFloat(
         0.10f, 0.28f, infiniteRepeatable(tween(2200), RepeatMode.Reverse), label = "alpha"
@@ -285,6 +294,7 @@ fun FocusCard(tick: Long) {
         } else {
             Text("Needs Advanced mode and the Accessibility service (Settings).", fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
+        if (p.trackingOn) UltraOptions(plan)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Start by itself in my usual study hours", fontSize = 13.sp, fontWeight = FontWeight.Bold)

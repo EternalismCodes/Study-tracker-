@@ -239,7 +239,7 @@ class FocusCamService : Service() {
 
         /** Android only lets a camera service start while the app is on screen. */
         fun start(c: Context) {
-            if (!Store.prefs.focusCamera || !Focus.active()) return
+            if (!Store.prefs.focusCamera || !Focus.active() || Store.prefs.focusUltra != 0) return
             if (ContextCompat.checkSelfPermission(c, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
             try {
                 ContextCompat.startForegroundService(c, Intent(c, FocusCamService::class.java))

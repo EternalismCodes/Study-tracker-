@@ -151,6 +151,8 @@ fun InsightsScreen(tick: Long) {
 
         item { WeeklyReportCard(tick) }
 
+        item { NotesCard(tick) }
+
         item { ChapterBlock(tick) }
 
         if (ins.studyMin == 0) {
