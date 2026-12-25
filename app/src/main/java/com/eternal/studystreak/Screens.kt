@@ -215,10 +215,10 @@ fun ActivityScreen(tick: Long) {
     val day = LocalDate.now().minusDays(offset.toLong()).toString()
     val all = remember(tick, day) { Store.db.logs(day) }
     var picked by remember { mutableStateOf<LogRow?>(null) }
-    val rows = all.filter { it.id !in hidden }
     var selecting by remember { mutableStateOf(false) }
     var selected by remember(day) { mutableStateOf(setOf<Long>()) }
     val hidden by PendingDelete.ids.collectAsState()
+    val rows = all.filter { it.id !in hidden }
 
     LazyColumn(
         Modifier.fillMaxSize(),

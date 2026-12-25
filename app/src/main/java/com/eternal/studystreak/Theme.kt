@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Shapes
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -140,9 +139,6 @@ fun StudyTheme(content: @Composable () -> Unit) {
         typography = base.copy(
             bodyLarge = base.bodyLarge.even(), bodyMedium = base.bodyMedium.even(),
             headlineSmall = base.headlineSmall.even(), titleLarge = base.titleLarge.even()
-        ),
-        shapes = Shapes(
-            small = Squircle(12.dp), medium = Squircle(18.dp), large = Squircle(24.dp), extraLarge = Squircle(30.dp)
         ),
         content = content
     )
