@@ -202,7 +202,8 @@ object Focus {
         var bonus = 0
         // the bonus needs real studying, not just waiting the timer out
         if (p.focusStudiedSec >= work * 60 * 6 / 10) {
-            bonus = work / 2
+            // ultra focus is much harder to sit through, so it pays three times the bonus
+            bonus = if (p.focusUltra != 0) work * 3 / 2 else work / 2
             p.xpBonusSec = p.xpBonusSec + bonus * 60
             p.focusDone = p.focusDone + 1
         }

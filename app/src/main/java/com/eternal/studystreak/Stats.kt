@@ -7,15 +7,14 @@ import android.os.Process
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import java.time.LocalDate
-import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * COUNTED: goal reached within 24 hours of the previous time you reached it (adds a day).
- * SAVED: reached 24 to 36 hours after it (keeps the streak, adds nothing). Later than 36 hours starts again.
+ * Calendar days. COUNTED: goal reached the day after the previous goal day (adds a day). SAVED: reached after
+ * missing exactly one day (keeps the streak, adds nothing). Missing two days in a row starts again.
  */
 enum class DayState { COUNTED, SAVED, NONE }
 
@@ -33,18 +32,14 @@ data class Stats(
     val levelName: String,
     val xpInLevel: Int,
     val xpForLevel: Int,
-    /** Last moment to reach the goal and add a day / keep the streak; 0 when there is no live streak. */
-    val countBy: Long = 0L,
-    val saveBy: Long = 0L
+    /** Yesterday was missed: reaching today's goal keeps the streak but adds nothing. */
+    val saveToday: Boolean = false
 )
 
 private val LEVELS = listOf(
     "Newbie", "Scholar", "Bookworm", "Brainiac", "Genius", "Sage", "Legend"
 )
 const val XP_PER_LEVEL = 300
-
-private const val COUNT_MS = 24L * 3600_000L
-private const val SAVE_MS = 36L * 3600_000L
 
 fun computeStats(days: Map<String, DayRow>, currentGoal: Int): Stats {
     val today = LocalDate.now()
@@ -54,41 +49,37 @@ fun computeStats(days: Map<String, DayRow>, currentGoal: Int): Stats {
     }
     fun sec(d: LocalDate): Int = days[d.toString()]?.studySec ?: 0
 
-    // Walk every time the goal was reached, oldest first, on a rolling clock
+    // Walk the days the goal was reached, oldest first
     val states = HashMap<String, DayState>()
     var streak = 0
     var saved = 0
     var best = 0
-    var lastHit = 0L
+    var lastHit: LocalDate? = null
     for (key in days.keys.sorted()) {
         val date = LocalDate.parse(key)
         val r = days[key] ?: continue
         if (r.studySec < max(goalFor(date), 1) * 60) continue
-        // older data has no timestamp: assume the evening of that day
-        val hit = if (r.hitMs > 0L) r.hitMs
-        else date.atTime(18, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        val gap = hit - lastHit
-        val st = when {
-            lastHit == 0L || gap > SAVE_MS -> {
+        val gap = lastHit?.let { date.toEpochDay() - it.toEpochDay() } ?: Long.MAX_VALUE
+        states[key] = when (gap) {
+            1L -> {
+                streak++
+                DayState.COUNTED
+            }
+            2L -> {
+                saved++
+                DayState.SAVED
+            }
+            else -> {
                 streak = 1
                 saved = 0
                 DayState.COUNTED
             }
-            gap <= COUNT_MS -> {
-                streak++
-                DayState.COUNTED
-            }
-            else -> {
-                saved++
-                DayState.SAVED
-            }
         }
-        states[key] = st
-        lastHit = hit
+        lastHit = date
         best = max(best, streak)
     }
-    val alive = lastHit > 0L && System.currentTimeMillis() - lastHit <= SAVE_MS
-    if (!alive) {
+    val since = lastHit?.let { today.toEpochDay() - it.toEpochDay() } ?: Long.MAX_VALUE
+    if (since > 2L) {
         streak = 0
         saved = 0
     }
@@ -112,8 +103,7 @@ fun computeStats(days: Map<String, DayRow>, currentGoal: Int): Stats {
         levelName = LEVELS[lvl],
         xpInLevel = total % XP_PER_LEVEL,
         xpForLevel = XP_PER_LEVEL,
-        countBy = if (alive) lastHit + COUNT_MS else 0L,
-        saveBy = if (alive) lastHit + SAVE_MS else 0L
+        saveToday = since == 2L
     )
 }
 

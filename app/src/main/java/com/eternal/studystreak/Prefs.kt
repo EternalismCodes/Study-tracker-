@@ -21,9 +21,17 @@ class Prefs(c: Context) {
         get() = sp.getInt("myClass", 0)
         set(v) = edit { putInt("myClass", v) }
 
-    var trackingOn: Boolean
-        get() = sp.getBoolean("trackingOn", true)
-        set(v) = edit { putBoolean("trackingOn", v) }
+    /** End of a "pause everything", or 0. A pause never lasts more than [MAX_PAUSE_MIN] minutes. */
+    var pausedUntil: Long
+        get() = sp.getLong("pausedUntil", 0L)
+        set(v) = edit { putLong("pausedUntil", v) }
+
+    /** False only while a pause is running. A clock moved backwards cannot stretch it past the maximum. */
+    val trackingOn: Boolean
+        get() {
+            val left = pausedUntil - System.currentTimeMillis()
+            return left <= 0L || left > MAX_PAUSE_MIN * 60_000L
+        }
 
     fun exportAll(): JSONObject {
         val o = JSONObject()
@@ -317,6 +325,7 @@ class Prefs(c: Context) {
 
     companion object {
         /** Never exported: secrets and things tied to this install. */
-        private val BACKUP_SKIP = setOf("apiKey", "pdfFolder", "guardPausedUntil", "trackingOn")
+        const val MAX_PAUSE_MIN = 120
+        private val BACKUP_SKIP = setOf("apiKey", "pdfFolder", "guardPausedUntil", "trackingOn", "pausedUntil")
     }
 }

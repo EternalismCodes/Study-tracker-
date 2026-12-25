@@ -59,6 +59,10 @@ class UltraService : Service() {
     private var device: CameraDevice? = null
     private var rotationBase = 270
     private var lastFrame = 0L
+    private var session: CameraCaptureSession? = null
+    private var request: CaptureRequest? = null
+    private var camHandler: Handler? = null
+    private var streaming = false
     @Volatile private var sight: Sight? = null
     @Volatile private var sightAt = 0L
     private val detector by lazy {
@@ -120,6 +124,7 @@ class UltraService : Service() {
             val mode = Store.prefs.focusUltra
             val working = Focus.working()
             val judged = working && power.isInteractive
+            stream(judged)
             val s = sight
             // a camera that stopped delivering frames must not read as "you left"
             if (judged && s != null && now - sightAt < 4000L) Ultra.feed(s, mode) else Ultra.rest()
@@ -172,10 +177,11 @@ class UltraService : Service() {
             rotationBase = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 270
             val size = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
                 ?.getOutputSizes(ImageFormat.YUV_420_888)
-                ?.minByOrNull { kotlin.math.abs(it.width * it.height - 640 * 480) } ?: return
+                ?.minByOrNull { kotlin.math.abs(it.width * it.height - 480 * 360) } ?: return
             val t = HandlerThread("ultra-cam").apply { start() }
             thread = t
             val handler = Handler(t.looper)
+            camHandler = handler
             val r = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 2)
             reader = r
             r.setOnImageAvailableListener({ source -> onFrame(source) }, handler)
@@ -185,12 +191,19 @@ class UltraService : Service() {
                     try {
                         @Suppress("DEPRECATION")
                         camera.createCaptureSession(listOf(r.surface), object : CameraCaptureSession.StateCallback() {
-                            override fun onConfigured(session: CameraCaptureSession) {
+                            override fun onConfigured(configured: CameraCaptureSession) {
                                 try {
                                     val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
                                     req.addTarget(r.surface)
                                     req.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
-                                    session.setRepeatingRequest(req.build(), null, handler)
+                                    // the slowest frame rate the sensor offers: a frame a second is all that is read
+                                    chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                                        ?.minWithOrNull(compareBy({ it.upper }, { it.lower }))
+                                        ?.let { req.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
+                                    request = req.build()
+                                    session = configured
+                                    configured.setRepeatingRequest(req.build(), null, handler)
+                                    streaming = true
                                 } catch (e: Exception) {
                                     // camera taken away
                                 }
@@ -212,11 +225,26 @@ class UltraService : Service() {
         }
     }
 
+    /** Stops the sensor in breaks and while the screen is off. */
+    private fun stream(on: Boolean) {
+        val s = session ?: return
+        val r = request ?: return
+        if (on == streaming) return
+        try {
+            if (on) s.setRepeatingRequest(r, null, camHandler) else s.stopRepeating()
+            streaming = on
+        } catch (e: Exception) {
+            // camera taken away
+        }
+    }
+
     private fun onFrame(source: ImageReader) {
         val img = source.acquireLatestImage() ?: return
         try {
             val now = SystemClock.elapsedRealtime()
-            if (now - lastFrame < 900L) return
+            // half the work while everything is fine
+            val gap = if (Ultra.phase == UltraPhase.WATCHING && Ultra.attentive) 2000L else 900L
+            if (now - lastFrame < gap) return
             lastFrame = now
             val display = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
             val degrees = when (display?.rotation) {

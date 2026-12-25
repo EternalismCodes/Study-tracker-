@@ -293,7 +293,10 @@ object Engine {
                 db.addLog(day, o.kind, o.pkg, o.title, "NOT_STUDY", tierOf(o.result), secs, o.result.score)
                 if (o.kind == "YouTube" || (o.kind == "App" && o.pkg in Known.entertainment)) {
                     // past the free limit, watching uses up the bought time
-                    if (p.guardYt && db.usage(day, "yt") >= p.ytLimitMin * 60 && p.passSec > 0) {
+                    if (p.guardYt && db.usage(day, "yt") >= p.ytLimitMin * 60) {
+                        // a video whose cost was agreed to is paid one minute at a time, only for what is watched
+                        val title = MediaState.playingVideo()?.title
+                        if (p.advanced && p.passSec < secs && title != null && title in Guard.confirmed) Xp.buy(60)
                         p.passSec = (p.passSec - secs).coerceAtLeast(0)
                     }
                     db.addUsage(day, "yt", secs)

@@ -48,13 +48,13 @@ The Insights tab shows, for today, 7 days or 30 days: total study time, breaks, 
 Usage access, Notification access (to read media sessions), and optionally Accessibility and "Battery: unrestricted" so Android does not stop the tracker. A foreground service keeps tracking in the background.
 
 ## Streaks and goal
-The streak runs on a rolling clock, from the last time you reached your daily goal:
+The streak goes by calendar days, and study time resets at midnight:
 
-- Reach it again **within 24 hours**: the streak grows by a day.
-- Reach it **24 to 36 hours** later: the streak is only **saved**.
-- Later than 36 hours: it starts again.
+- Reach your daily goal **any time before midnight**: the streak grows by a day.
+- **Miss one day**: reaching the goal the next day **saves** the streak but adds nothing.
+- **Miss two days in a row**: the streak starts again.
 
-The goal, and the web and entertainment limits, can be tightened any time but loosened only once a day.
+**Pause everything** (Settings) stops tracking, screen reading, overlays and limits for up to 2 hours, then resumes by itself. Pausing quits a running focus session.
 
 ## Ultra focus
 
@@ -64,6 +64,7 @@ A focus session with the front camera open from start to end. Sit on a chair wit
 - **Paper books:** the phone stays on StudyStreak and your book stays on the desk. The app learns where your head points while you read and counts that time. It cannot see the book itself.
 - Looking away for 10 seconds brings a voice and on-screen reminder with **Okay** or **Note my thought** (notes are listed in Insights). After 4 unanswered reminders the session ends and costs XP.
 - No face for 10 seconds asks **Are you there?** Yes waits until the camera can see you; No ends the session and costs XP.
+- Finishing pays 3x the focus bonus (1.5 XP per planned study minute, on top of study XP).
 - Ending this way costs at least 20 XP. Frames are checked on the phone and never saved.
 
 Chapter matching uses the NCERT books current in 2026-27 (new books for classes 6 to 9).

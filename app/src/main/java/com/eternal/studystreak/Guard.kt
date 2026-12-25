@@ -8,8 +8,8 @@ sealed class GuardAction {
     /** [offerSec] of extra time can be bought for [cost] XP (0 offerSec = nothing on sale). */
     data class Block(val reason: String, val offerSec: Int = 0, val cost: Int = 0) : GuardAction()
 
-    /** Ask before a long video: pause it, never close it. */
-    data class Confirm(val key: String, val reason: String, val buySec: Int, val cost: Int) : GuardAction()
+    /** Tell the cost before a long video: pause it, never close it. Nothing is paid up front. */
+    data class Confirm(val key: String, val reason: String) : GuardAction()
 }
 
 /**
@@ -61,15 +61,19 @@ object Guard {
             if (!nonStudy) return GuardAction.None
             if (shorts && p.blockShorts) return GuardAction.Block("YouTube Shorts are blocked.")
             val used = Store.db.usage(day, "yt")
-            if (m != null && m.durationSec >= 600 && m.title !in confirmed) {
-                val free = (p.ytLimitMin * 60 - used).coerceAtLeast(0) + p.passSec
-                val extra = (m.durationSec - free).coerceAtLeast(0)
-                val cost = Xp.cost(extra)
+            val free = (p.ytLimitMin * 60 - used).coerceAtLeast(0) + p.passSec
+            val agreed = m != null && m.title in confirmed
+            val canPay = Xp.balance() >= Xp.PER_PAID_MIN
+            if (m != null && m.durationSec >= 600 && !agreed && (free > 0 || canPay)) {
+                val cost = Xp.cost((m.durationSec - free).coerceAtLeast(0))
                 val mins = (m.durationSec + 59) / 60
-                val why = if (extra == 0) "This video is $mins min long and will use that much of your entertainment time."
-                else "This video is $mins min long. Watching all of it costs $cost XP."
-                return GuardAction.Confirm(m.title, why, extra, cost)
+                val why = if (cost == 0) "This video is $mins min long and fits in your free time, so it costs no XP."
+                else "This video is $mins min long. Watching it will cost about $cost XP, taken minute by minute as you " +
+                    "watch. You have ${Xp.balance()} XP."
+                return GuardAction.Confirm(m.title, why)
             }
+            // an agreed video keeps playing while there is XP to pay for the next minute
+            if (agreed && free == 0 && canPay) return GuardAction.Budget(Xp.balance() / Xp.PER_PAID_MIN * 60, "Paid by XP")
             return entertainment(p, used)
         }
 

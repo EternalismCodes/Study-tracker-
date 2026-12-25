@@ -225,16 +225,15 @@ fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String
             item {
                 val ctx = LocalContext.current
                 Pop(Modifier.fillMaxWidth().appear(0), color = C.Soft) {
-                    Text("Everything is turned off", fontWeight = FontWeight.ExtraBold)
-                    Text("Nothing is tracked, read or shown right now.", fontSize = 13.sp)
+                    Text("Paused until ${clockTime(p.pausedUntil)}", fontWeight = FontWeight.ExtraBold)
+                    Text("Nothing is tracked, read or shown. It resumes by itself.", fontSize = 13.sp)
                     Spacer(Modifier.height(8.dp))
                     Button(
                         onClick = {
-                            p.trackingOn = true
-                            TrackerService.start(ctx)
+                            Pause.resume(ctx)
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = C.Purple, contentColor = Color.White)
-                    ) { Text("Turn it back on") }
+                    ) { Text("Resume now") }
                 }
             }
         }
@@ -324,18 +323,17 @@ fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                val nowMs = System.currentTimeMillis()
                 val (msg, icon, tint) = when {
                     s.todayState == DayState.COUNTED ->
-                        Triple("Goal reached. Today counts. Reach it again by ${whenText(s.countBy)} to add the next day.", Icons.Rounded.CheckCircle, C.Purple)
+                        Triple("Goal reached. Today counts. Tomorrow you have until midnight for the next one.", Icons.Rounded.CheckCircle, C.Purple)
                     s.todayState == DayState.SAVED ->
-                        Triple("Goal reached. Your streak is saved. Reach it again by ${whenText(s.countBy)} to add a day.", Icons.Rounded.Shield, C.Orange)
-                    s.countBy == 0L ->
+                        Triple("Goal reached. Your streak is saved. Tomorrow adds a day again.", Icons.Rounded.Shield, C.Orange)
+                    s.streak == 0 ->
                         Triple("Reach your goal to start a streak.", Icons.Rounded.Timer, C.Ink)
-                    nowMs <= s.countBy ->
-                        Triple("Reach your goal by ${whenText(s.countBy)} to add a day. After that, until ${whenText(s.saveBy)}, it only saves the streak.", Icons.Rounded.Timer, C.Ink)
+                    s.saveToday ->
+                        Triple("You missed yesterday. Reach your goal before midnight to save your streak. It will not add a day.", Icons.Rounded.Timer, C.Orange)
                     else ->
-                        Triple("Reach your goal by ${whenText(s.saveBy)} to save your streak. It will not add a day.", Icons.Rounded.Timer, C.Orange)
+                        Triple("Reach your goal any time before midnight to add a day.", Icons.Rounded.Timer, C.Ink)
                 }
                 Row(verticalAlignment = Alignment.Top) {
                     Ic(icon, tint, 22.dp)
@@ -974,7 +972,7 @@ fun SettingsScreen(resumes: Int) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val p = Store.prefs
-    var trackingOn by remember { mutableStateOf(p.trackingOn) }
+    var choosingPause by remember { mutableStateOf(false) }
     var myClass by remember { mutableIntStateOf(p.myClass) }
     var dataMsg by remember { mutableStateOf("") }
     var pendingImport by remember { mutableStateOf<Uri?>(null) }
@@ -1038,8 +1036,8 @@ fun SettingsScreen(resumes: Int) {
                 SectionTitle(Icons.Rounded.Timer, "Daily goal", C.Ink)
                 Text("${goal.toInt()} minutes of studying a day", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "Raise it any time. Lowering it works once per day. Reaching it within 24 hours of the last time adds a day; " +
-                        "between 24 and 36 hours it only saves the streak; later than that starts again.",
+                    "Raise it any time. Lowering it works once per day. Reach it any time before midnight to add a day. " +
+                        "Miss one day and the next day's goal saves the streak; miss two in a row and it starts again.",
                     fontSize = 12.sp
                 )
                 val lo = if (goalLocked) goalCommitted.toFloat() else 10f
@@ -1339,34 +1337,47 @@ fun SettingsScreen(resumes: Int) {
         }
 
         item {
+            val tick by Store.changed.collectAsState()
+            var second by remember { mutableIntStateOf(0) }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    kotlinx.coroutines.delay(5000)
+                    second++
+                }
+            }
+            val paused = remember(tick, second) { !p.trackingOn }
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Privacy switch", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                    Text("Pause everything", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
                     Text(
-                        if (trackingOn) "Stops tracking, screen reading and overlays until you turn it on again."
-                        else "Everything is off. Nothing is tracked, read or shown.",
+                        if (paused) "Paused until ${clockTime(p.pausedUntil)}. It resumes by itself."
+                        else "Stops tracking, screen reading and overlays for up to 2 hours." +
+                            if (Focus.active()) " Quits your focus session and costs ${Focus.quitCost()} XP." else "",
                         fontSize = 11.sp
                     )
                 }
                 Spacer(Modifier.width(8.dp))
-                TextButton(onClick = {
-                    if (trackingOn) {
-                        p.trackingOn = false
-                        TrackerService.stop(ctx)
-                        MediaState.clear()
-                        Engine.live.value = Live()
-                    } else {
-                        p.trackingOn = true
-                        TrackerService.start(ctx)
-                    }
-                    trackingOn = p.trackingOn
-                }) {
-                    Text(if (trackingOn) "Turn off everything" else "Turn back on", color = C.Pink, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                TextButton(onClick = { if (paused) Pause.resume(ctx) else choosingPause = true }) {
+                    Text(if (paused) "Resume" else "Pause", color = C.Pink, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
                 }
+            }
+            if (choosingPause) {
+                AlertDialog(
+                    onDismissRequest = { choosingPause = false },
+                    title = { Text("Pause for how long?") },
+                    text = {
+                        Column {
+                            listOf(15 to "15 minutes", 30 to "30 minutes", 60 to "1 hour", 120 to "2 hours").forEach { (min, label) ->
+                                TextButton(onClick = { choosingPause = false; Pause.start(ctx, min) }) { Text(label) }
+                            }
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = { choosingPause = false }) { Text("Cancel") } }
+                )
             }
         }
 
@@ -1389,3 +1400,6 @@ fun whenText(ms: Long): String {
     }
     return "$day " + t.format(java.time.format.DateTimeFormatter.ofPattern("h:mm a"))
 }
+
+private fun clockTime(ms: Long): String =
+    java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date(ms))

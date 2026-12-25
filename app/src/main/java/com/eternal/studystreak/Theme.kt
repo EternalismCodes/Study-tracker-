@@ -122,6 +122,10 @@ fun Modifier.appear(index: Int): Modifier {
 /** Gives its content a gentle heartbeat. */
 @Composable
 fun Pulse(content: @Composable (Modifier) -> Unit) {
+    if (Focus.active()) { // hidden behind the focus screen; do not keep redrawing
+        content(Modifier)
+        return
+    }
     val t = rememberInfiniteTransition(label = "pulse")
     val s by t.animateFloat(
         initialValue = 0.9f,

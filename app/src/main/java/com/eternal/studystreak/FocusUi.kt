@@ -127,10 +127,9 @@ private fun FocusScreen(state: FocusState, second: Int) {
         if (p.focusUltra != 0) UltraService.start(ctx)
         else if (camera && AppVisible.now) FocusCamService.start(ctx)
     }
-    val progress by animateFloatAsState(1f - state.totalLeftSec / total.toFloat(), tween(900), label = "focus")
-    val glow by rememberInfiniteTransition(label = "glow").animateFloat(
-        0.10f, 0.28f, infiniteRepeatable(tween(2200), RepeatMode.Reverse), label = "alpha"
-    )
+    // no looping animation here: a screen that redraws all session keeps the phone warm
+    val progress = 1f - state.totalLeftSec / total.toFloat()
+    val glow = 0.18f
     val accent = if (state.work) Color(0xFFB18CFF) else Color(0xFF5EEAD4)
 
     Column(

@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 private val Night = Color(0xFF140F2B)
 @Composable
@@ -77,6 +78,7 @@ fun UltraOptions(plan: FocusPlan) {
     Text("Ultra focus: the camera watches all session", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = C.Ink)
     Text(
         "Sit on a chair with the phone in front of you, face well lit. Frames stay on the phone and are not saved. " +
+            "Finish it for 3x the focus bonus (+${plan.workMin * 3 / 2} XP on top of study XP). " +
             "Ignoring reminders or leaving ends the session and costs XP.",
         fontSize = 12.sp
     )
@@ -102,10 +104,30 @@ fun PaperScreen(state: FocusState, second: Int) {
     }
     LaunchedEffect(Unit) { UltraService.start(ctx) }
     val phase = remember(version, second) { Ultra.phase }
+    // the screen is only a status display here, so it dims to save heat and battery; a tap brightens it
+    var touched by remember { mutableIntStateOf(0) }
+    LaunchedEffect(touched, phase) {
+        val window = (ctx as? android.app.Activity)?.window ?: return@LaunchedEffect
+        fun brightness(value: Float) {
+            window.attributes = window.attributes.apply { screenBrightness = value }
+        }
+        brightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
+        if (phase == UltraPhase.WATCHING) {
+            delay(20_000)
+            brightness(0.03f)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            (ctx as? android.app.Activity)?.window?.let { w ->
+                w.attributes = w.attributes.apply { screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
+            }
+        }
+    }
 
     Column(
-        Modifier.fillMaxSize().background(Night)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+        Modifier.fillMaxSize().background(Color.Black)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { touched++ }
             .padding(28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center

@@ -181,7 +181,7 @@ class TrackerService : Service() {
         }
 
         fun start(c: Context) {
-            if (!Store.prefs.trackingOn) return
+            // starts during a pause too, so tracking resumes by itself when the pause ends
             try {
                 ContextCompat.startForegroundService(c, Intent(c, TrackerService::class.java))
             } catch (e: Exception) {
@@ -651,14 +651,10 @@ class StudyAccessibilityService : AccessibilityService() {
     private fun onConfirm(pkg: String, c: GuardAction.Confirm) {
         MediaControl.pause(pkg)
         if (frontPkg() != pkg) return
-        val affordable = c.cost <= Xp.balance()
-        val label = if (c.cost == 0 || !affordable) "Watch free time" else "Pay ${c.cost} XP"
-        val note = if (affordable) "" else " You only have ${Xp.balance()} XP."
-        showBlock(c.reason + note, "Watch this?", label, {
-            if (c.cost > 0 && affordable) Xp.buy(c.buySec)
+        showBlock(c.reason, "Watch this?", "Agree", dismissable = false) {
             Guard.confirmed.add(c.key)
             MediaControl.play(pkg)
-        })
+        }
     }
 
     private fun onBlock(pkg: String, block: GuardAction.Block) {
@@ -675,9 +671,8 @@ class StudyAccessibilityService : AccessibilityService() {
         val canBuy = block.offerSec > 0 && block.cost <= Xp.balance()
         showBlock(
             block.reason + " Study content still works.", "Limit reached",
-            if (canBuy) "Buy ${block.offerSec / 60} min" else null,
-            { Xp.buy(block.offerSec) }
-        )
+            if (canBuy) "Buy ${block.offerSec / 60} min" else null
+        ) { Xp.buy(block.offerSec) }
     }
 
     private fun frontPkg(): String? = try {
@@ -743,7 +738,9 @@ class StudyAccessibilityService : AccessibilityService() {
         return t
     }
 
-    private fun showBlock(reason: String, heading: String, action: String?, onAction: () -> Unit) {
+    private fun showBlock(
+        reason: String, heading: String, action: String?, dismissable: Boolean = true, onAction: () -> Unit
+    ) {
         if (blockView != null) return
         hidePill()
         val card = LinearLayout(this)
@@ -782,7 +779,7 @@ class StudyAccessibilityService : AccessibilityService() {
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.END or Gravity.CENTER_VERTICAL
-        row.addView(chip("OK", false) { hideBlock() })
+        if (dismissable) row.addView(chip("OK", false) { hideBlock() })
         row.addView(chip("Close it", action == null) { closeIt() })
         if (action != null) row.addView(chip(action, true) { hideBlock(); onAction() })
 
