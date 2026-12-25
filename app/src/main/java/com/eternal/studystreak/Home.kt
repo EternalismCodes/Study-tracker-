@@ -53,6 +53,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.DayOfWeek
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -69,7 +81,13 @@ fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String
     val day = remember(tick) { LocalDate.now().toString() }
     val ytUsed = remember(tick) { Store.db.usage(day, "yt") / 60 }
     val webUsed = remember(tick) { Store.db.usage(day, "web") / 60 }
+    val balance = remember(tick) { Xp.balance() }
+    val wallet = remember(tick) { Store.prefs.passSec > 0 || Xp.freeLeftSec() == 0 }
+    val due by produceState(emptyList<Due>(), tick / 60_000_000_000L, p.reviseOn) {
+        value = if (p.reviseOn) withContext(Dispatchers.IO) { Revision.due() } else emptyList()
+    }
     val asks by Ask.pending.collectAsState()
+    var more by rememberSaveable { mutableStateOf(false) }
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -77,25 +95,15 @@ fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "head") {
-            Row(Modifier.fillMaxWidth().appear(0), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(greeting(), fontSize = 14.sp, color = C.Muted)
-                    Title(
-                        when {
-                            s.todayMin >= goal -> "Today is done."
-                            s.todayMin > 0 -> "${goal - s.todayMin} minutes to go."
-                            else -> "A fresh page."
-                        }, 28.sp
-                    )
-                }
-                Row(
-                    Modifier.clip(Squircle(20.dp)).background(C.Peach).padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Pulse { m -> Ic(Icons.Rounded.LocalFireDepartment, C.Orange, 22.dp, m) }
-                    Spacer(Modifier.width(4.dp))
-                    AnimatedNumber(s.streak, 20.sp)
-                }
+            Column(Modifier.appear(0)) {
+                Text(greeting(), fontSize = 14.sp, color = C.Muted)
+                Title(
+                    when {
+                        s.todayMin >= goal -> "Today is done."
+                        s.todayMin > 0 -> "${goal - s.todayMin} minutes to go."
+                        else -> "A fresh page."
+                    }, 26.sp
+                )
             }
         }
 
@@ -111,11 +119,9 @@ fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String
             }
         }
 
-        items(asks.take(3), key = { it.id }) { q -> AskCard(q) }
-
         if (missing.isNotEmpty()) {
             item(key = "setup") {
-                Pop(Modifier.fillMaxWidth().appear(1), color = C.Yellow, onClick = onFix) {
+                Pop(Modifier.fillMaxWidth().appear(0), color = C.Yellow, onClick = onFix) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Ic(Icons.Rounded.Warning, C.Orange, 22.dp)
                         Spacer(Modifier.width(8.dp))
@@ -126,146 +132,199 @@ fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String
             }
         }
 
+        // 1. the biggest thing: today, and the button that moves it
+        item(key = "hero") { Hero(s, goal, onFix) }
+
+        items(asks.take(3), key = { it.id }) { q -> AskCard(q) }
+
+        // 2. the streak and what to revise
+        item(key = "second") {
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StreakTile(s, Modifier.weight(1f).fillMaxHeight().appear(1))
+                Pop(Modifier.weight(1f).fillMaxHeight().appear(2), color = C.Lilac) {
+                    Text("Revise", fontSize = 13.sp, color = C.Muted)
+                    if (due.isEmpty()) {
+                        Title("All clear", 24.sp)
+                        Text(
+                            if (p.myClass == 0) "Set your class in Settings." else "Nothing is due today.",
+                            fontSize = 12.sp, color = C.Muted
+                        )
+                    } else {
+                        Title("${due.size} due", 30.sp)
+                        due.take(2).forEach { Text(it.chapter, fontSize = 12.sp, maxLines = 2) }
+                    }
+                }
+            }
+        }
+
+        // 3. the week
+        item(key = "week") { WeekCard(s) }
+
+        // 4. small numbers
+        item(key = "small") {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                SmallTile("$balance", "XP", C.Peach, Modifier.weight(1f))
+                SmallTile("${s.best}", "best streak", C.MintTint, Modifier.weight(1f))
+                SmallTile("${s.weekMin}", "min this week", C.Soft, Modifier.weight(1f))
+            }
+        }
+
+        if (live.status == "studying" || live.status == "distracted") {
+            item(key = "live") { LiveCard(live) }
+        }
+        if (wallet) item(key = "wallet") { WalletCard(tick) }
         if (LocalDate.now().dayOfWeek == DayOfWeek.SUNDAY) {
             item(key = "report") { WeeklyReportCard(tick) }
         }
-
-        item(key = "today") { TodayCard(s, goal) }
-
-        item(key = "live") { LiveCard(live) }
-
         item(key = "focus") { FocusCard(tick) }
-        item(key = "wallet") { WalletCard(tick) }
 
-        if (p.advanced && (p.guardYt || p.guardWeb)) {
-            item(key = "budget") {
-                Pop(Modifier.fillMaxWidth().appear(4)) {
-                    SectionTitle(Icons.Rounded.Shield, "Non-study budget today")
-                    if (p.guardYt) BudgetBar("Entertainment (YouTube, Instagram...)", ytUsed, p.ytLimitMin)
-                    if (p.guardWeb) BudgetBar("Web and Google", webUsed, p.webLimitMin)
-                }
+        item(key = "more") {
+            TextButton(onClick = { more = !more }, modifier = Modifier.fillMaxWidth()) {
+                Text(if (more) "Show less" else "Budgets, level and badges", fontWeight = FontWeight.Bold)
             }
         }
-
-        item(key = "level") {
-            Pop(Modifier.fillMaxWidth().appear(5)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Ic(Icons.Rounded.Star, C.Orange, 26.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Column(Modifier.weight(1f)) {
-                        Title(s.levelName, 20.sp)
-                        Text("${s.xpInLevel} of ${s.xpForLevel} minutes to the next level", fontSize = 12.sp, color = C.Muted)
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                val xp by animateFloatAsState(
-                    (s.xpInLevel / s.xpForLevel.toFloat()).coerceIn(0.02f, 1f), spring(stiffness = 60f), label = "xp"
-                )
-                Box(Modifier.fillMaxWidth().height(8.dp).clip(Squircle(4.dp)).background(C.Soft)) {
-                    Box(Modifier.fillMaxWidth(xp).height(8.dp).clip(Squircle(4.dp)).background(C.Purple))
-                }
-                Spacer(Modifier.height(16.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    listOf(1, 3, 7, 14, 30, 100).forEach { m ->
-                        val got = s.best >= m
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(
-                                Modifier.size(42.dp).clip(Squircle(14.dp)).background(if (got) C.Peach else C.Soft),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Ic(
-                                    if (got) Icons.Rounded.EmojiEvents else Icons.Rounded.Lock,
-                                    if (got) C.Orange else C.Muted, 20.dp
-                                )
-                            }
-                            Text("$m d", fontSize = 11.sp, color = C.Muted)
-                        }
+        if (more) {
+            if (p.advanced && (p.guardYt || p.guardWeb)) {
+                item(key = "budget") {
+                    Pop(Modifier.fillMaxWidth().appear(0)) {
+                        SectionTitle(Icons.Rounded.Shield, "Non-study budget today")
+                        if (p.guardYt) BudgetBar("Entertainment (YouTube, Instagram...)", ytUsed, p.ytLimitMin)
+                        if (p.guardWeb) BudgetBar("Web and Google", webUsed, p.webLimitMin)
                     }
                 }
             }
+            item(key = "level") { LevelCard(s) }
         }
     }
 }
 
-/** Today's ring, the streak line and the week in one place. */
 @Composable
-private fun TodayCard(s: Stats, goal: Int) {
-    Pop(Modifier.fillMaxWidth().appear(2).animateContentSize(spring(stiffness = 300f))) {
-        val prog by animateFloatAsState(
-            (s.todayMin / goal.toFloat()).coerceIn(0f, 1f), spring(dampingRatio = 0.9f, stiffness = 40f), label = "ring"
-        )
-        val track = C.Soft
-        val from = C.Purple
-        val to = C.Mint
-        Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(212.dp), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.fillMaxSize()) {
-                    val w = 16.dp.toPx()
-                    val tl = Offset(w / 2, w / 2)
-                    val sz = Size(size.width - w, size.height - w)
-                    drawArc(track, 135f, 270f, false, tl, sz, style = Stroke(w, cap = StrokeCap.Round))
-                    drawArc(
-                        Brush.horizontalGradient(listOf(from, to)), 135f, 270f * prog, false, tl, sz,
-                        style = Stroke(w, cap = StrokeCap.Round)
-                    )
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    AnimatedNumber(s.todayMin, 56.sp)
-                    Text("of $goal minutes", fontSize = 13.sp, color = C.Muted)
-                }
-            }
-        }
-
-        val (msg, icon, tint) = when {
-            s.todayState == DayState.COUNTED ->
-                Triple("Today counts. Tomorrow you have until midnight for the next one.", Icons.Rounded.CheckCircle, C.Mint)
-            s.todayState == DayState.SAVED ->
-                Triple("Your streak is saved. Tomorrow adds a day again.", Icons.Rounded.Shield, C.Orange)
-            s.streak == 0 -> Triple("Reach your goal to start a streak.", Icons.Rounded.Timer, C.Purple)
-            s.saveToday -> Triple(
-                "You missed yesterday. Reach your goal before midnight to save your streak. It will not add a day.",
-                Icons.Rounded.Timer, C.Orange
-            )
-            else -> Triple("Reach your goal before midnight to add a day.", Icons.Rounded.Timer, C.Purple)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Ic(icon, tint, 20.dp)
+private fun Hero(s: Stats, goal: Int, onFix: () -> Unit) {
+    val ctx = LocalContext.current
+    val p = Store.prefs
+    val prog by animateFloatAsState(
+        (s.todayMin / goal.toFloat()).coerceIn(0f, 1f), spring(dampingRatio = 0.9f, stiffness = 40f), label = "hero"
+    )
+    val plan = focusChoice?.let { Focus.plan(it) } ?: Focus.plan()
+    val on = C.OnAccent
+    val deep = lerp(C.Purple, Color.Black, if (C.dark) 0.12f else 0.28f)
+    Pop(Modifier.fillMaxWidth().appear(0), brush = Brush.linearGradient(listOf(C.Purple, deep))) {
+        Text("Studied today", color = on.copy(alpha = 0.8f), fontSize = 14.sp)
+        Row(verticalAlignment = Alignment.Bottom) {
+            AnimatedNumber(s.todayMin, 104.sp, on)
             Spacer(Modifier.width(8.dp))
-            Text(msg, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            Text("/ $goal min", color = on.copy(alpha = 0.8f), fontSize = 20.sp, modifier = Modifier.padding(bottom = 20.dp))
         }
+        Box(Modifier.fillMaxWidth().height(14.dp).clip(Squircle(7.dp)).background(on.copy(alpha = 0.22f))) {
+            Box(Modifier.fillMaxWidth(prog.coerceAtLeast(0.02f)).height(14.dp).clip(Squircle(7.dp)).background(on))
+        }
+        Spacer(Modifier.height(18.dp))
+        val ready = p.advanced && Perms.accessibility(ctx) && p.trackingOn
+        Button(
+            onClick = {
+                if (ready) {
+                    Focus.start(plan)
+                    FocusCamService.start(ctx)
+                    Store.bump()
+                } else onFix()
+            },
+            modifier = Modifier.fillMaxWidth().height(58.dp),
+            shape = Squircle(20.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = on, contentColor = C.Purple)
+        ) {
+            Ic(Icons.Rounded.PlayCircle, C.Purple, 24.dp)
+            Spacer(Modifier.width(8.dp))
+            Text(if (ready) "Start focus, ${plan.totalMin} min" else "Set up focus sessions", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
 
-        Spacer(Modifier.height(16.dp))
+@Composable
+private fun StreakTile(s: Stats, modifier: Modifier) {
+    Pop(modifier, color = C.Peach) {
+        Text("Streak", fontSize = 13.sp, color = C.Muted)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Pulse { m -> Ic(Icons.Rounded.LocalFireDepartment, C.Orange, 34.dp, m) }
+            Spacer(Modifier.width(4.dp))
+            AnimatedNumber(s.streak, 38.sp)
+        }
+        Text(
+            when {
+                s.todayState == DayState.COUNTED -> "Today counts."
+                s.todayState == DayState.SAVED -> "Saved. Tomorrow adds a day."
+                s.streak == 0 -> "Reach your goal to start one."
+                s.saveToday -> "Study today to save it."
+                else -> "Finish before midnight."
+            }, fontSize = 12.sp, color = C.Muted
+        )
+    }
+}
+
+@Composable
+private fun SmallTile(value: String, label: String, color: Color, modifier: Modifier) {
+    Pop(modifier.appear(4), color = color) {
+        Text(value, fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(label, fontSize = 11.sp, color = C.Muted, maxLines = 1)
+    }
+}
+
+@Composable
+private fun WeekCard(s: Stats) {
+    Pop(Modifier.fillMaxWidth().appear(3)) {
+        Text("This week", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             s.week.forEachIndexed { i, d ->
                 val fill by animateFloatAsState(
                     (d.min / d.goalMin.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f), spring(stiffness = 60f), label = "day"
                 )
-                val color by animateColorAsState(
-                    when (d.state) {
-                        DayState.COUNTED -> C.Mint
-                        DayState.SAVED -> C.Orange
-                        DayState.NONE -> C.Purple.copy(alpha = 0.45f)
-                    }, label = "dayColor"
-                )
+                val color = when (d.state) {
+                    DayState.COUNTED -> C.Mint
+                    DayState.SAVED -> C.Orange
+                    DayState.NONE -> C.Purple.copy(alpha = 0.45f)
+                }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(
-                        Modifier.fillMaxWidth().height(56.dp).clip(Squircle(12.dp)).background(C.Soft)
-                            .border(if (i == s.week.lastIndex) 1.5.dp else 0.dp, if (i == s.week.lastIndex) C.Purple else C.Line, Squircle(12.dp)),
+                        Modifier.fillMaxWidth().height(64.dp).clip(Squircle(12.dp)).background(C.Soft)
+                            .border(1.5.dp, if (i == s.week.lastIndex) C.Purple else Color.Transparent, Squircle(12.dp)),
                         contentAlignment = Alignment.BottomCenter
                     ) {
-                        Box(Modifier.fillMaxWidth().height(56.dp * fill).background(color))
+                        Box(Modifier.fillMaxWidth().height(64.dp * fill).background(color))
                     }
                     Text(d.label, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     Text("${d.min}", fontSize = 10.sp, color = C.Muted, maxLines = 1)
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
-        Text(
-            "Best streak ${s.best}  |  ${s.weekMin} min this week" +
-                if (s.savedInStreak > 0) "  |  ${s.savedInStreak} saved" else "",
-            fontSize = 12.sp, color = C.Muted
-        )
+    }
+}
+
+@Composable
+private fun LevelCard(s: Stats) {
+    Pop(Modifier.fillMaxWidth().appear(1)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Ic(Icons.Rounded.Star, C.Orange, 26.dp)
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Title(s.levelName, 20.sp)
+                Text("${s.xpInLevel} of ${s.xpForLevel} minutes to the next level", fontSize = 12.sp, color = C.Muted)
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            listOf(1, 3, 7, 14, 30, 100).forEach { m ->
+                val got = s.best >= m
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        Modifier.size(42.dp).clip(Squircle(14.dp)).background(if (got) C.Peach else C.Soft),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Ic(if (got) Icons.Rounded.EmojiEvents else Icons.Rounded.Lock, if (got) C.Orange else C.Muted, 20.dp)
+                    }
+                    Text("$m d", fontSize = 11.sp, color = C.Muted)
+                }
+            }
+        }
     }
 }
 

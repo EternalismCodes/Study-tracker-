@@ -100,6 +100,21 @@
         </receiver>
 
         <receiver
+            android:name=".ReminderReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".StudyWidget"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/study_widget" />
+        </receiver>
+
+        <receiver
             android:name=".AskReceiver"
             android:exported="false" />
     </application>

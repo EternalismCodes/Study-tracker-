@@ -102,6 +102,8 @@ class TrackerService : Service() {
                         Engine.tick(applicationContext, secs)
                         if (now - lastNotifAt >= 60_000L) {
                             lastNotifAt = now
+                            StudyWidget.refresh(applicationContext)
+                            Backup.ifDue(applicationContext)
                             val text = notificationText()
                             val title = notificationTitle()
                             if (title + text != lastNotifText) {

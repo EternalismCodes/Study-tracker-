@@ -62,16 +62,55 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import androidx.core.view.WindowCompat
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.SideEffect
+
+/** One colour family: accent, soft tint, page and card, each for light and dark. */
+data class Palette(
+    val name: String,
+    val accent: Long, val accentDark: Long,
+    val soft: Long, val softDark: Long,
+    val page: Long, val pageDark: Long,
+    val card: Long, val cardDark: Long
+)
+
+val PALETTES = listOf(
+    Palette("Forest", 0xFF3F7D72, 0xFF85C9BA, 0xFFE4EFEB, 0xFF1D2D2A, 0xFFF3F1EB, 0xFF0F1514, 0xFFFDFBF7, 0xFF18201F),
+    Palette("Ocean", 0xFF35699A, 0xFF93C1EA, 0xFFE2EDF7, 0xFF1C2937, 0xFFEFF2F5, 0xFF0D1319, 0xFFFBFDFF, 0xFF161E27),
+    Palette("Plum", 0xFF7A568F, 0xFFCBA9DE, 0xFFF0E7F4, 0xFF2B2233, 0xFFF4F0F3, 0xFF141017, 0xFFFEFBFD, 0xFF1E1922),
+    Palette("Clay", 0xFFA8593F, 0xFFEAAC93, 0xFFF6E7DF, 0xFF33241E, 0xFFF5F0EA, 0xFF16110F, 0xFFFFFBF7, 0xFF211B18),
+    Palette("Mono", 0xFF3D4448, 0xFFD3D9DC, 0xFFE9EAEB, 0xFF26292B, 0xFFF2F2F1, 0xFF000000, 0xFFFFFFFF, 0xFF111314)
+)
 
 /**
- * Calm palette that follows the phone's light or dark setting. The first group are accents (icons, buttons,
- * bars); the second are quiet surface tints that always read well under [Ink].
+ * Calm palette with a few colour families and light, dark or follow-the-phone. The first group are accents
+ * (icons, buttons, bars); the second are quiet surface tints that always read well under [Ink].
  */
 object C {
     var dark by mutableStateOf(false)
+    var mode by mutableIntStateOf(-1)
+    var accent by mutableIntStateOf(-1)
+
+    fun load() {
+        if (mode < 0) {
+            mode = Store.prefs.themeMode
+            accent = Store.prefs.accent.coerceIn(0, PALETTES.lastIndex)
+        }
+    }
+
+    fun choose(newMode: Int = mode, newAccent: Int = accent) {
+        mode = newMode
+        accent = newAccent
+        Store.prefs.themeMode = newMode
+        Store.prefs.accent = newAccent
+    }
+
+    private val theme get() = PALETTES[accent.coerceIn(0, PALETTES.lastIndex)]
     private fun pick(light: Long, night: Long) = Color(if (dark) night else light)
 
-    val Purple get() = pick(0xFF3F7D72, 0xFF85C9BA)   // primary: deep teal
+    val Purple get() = pick(theme.accent, theme.accentDark)   // primary, named for history
     val Pink get() = pick(0xFFC4675B, 0xFFE8A097)     // soft coral
     val Mint get() = pick(0xFF5C9C78, 0xFF93CCA9)     // sage
     val Orange get() = pick(0xFFC9844A, 0xFFE9B684)   // apricot
@@ -80,12 +119,12 @@ object C {
 
     val Ink get() = pick(0xFF23302E, 0xFFE4ECE9)
     val Muted get() = pick(0xFF65726F, 0xFF97A5A2)
-    val Cream get() = pick(0xFFF3F1EB, 0xFF0F1514)    // page
-    val Card get() = pick(0xFFFDFBF7, 0xFF18201F)
+    val Cream get() = pick(theme.page, theme.pageDark)
+    val Card get() = pick(theme.card, theme.cardDark)
     val Line get() = pick(0x12000000, 0x17FFFFFF)
 
     val Yellow get() = pick(0xFFF5ECD9, 0xFF2C291F)   // sand tint
-    val Soft get() = pick(0xFFE4EFEB, 0xFF1D2D2A)     // teal tint
+    val Soft get() = pick(theme.soft, theme.softDark)
     val Rose get() = pick(0xFFF6E4E0, 0xFF32231F)
     val MintTint get() = pick(0xFFE3F0E6, 0xFF1D2E25)
     val Lilac get() = pick(0xFFEBE8F2, 0xFF252433)
@@ -125,7 +164,18 @@ private fun TextStyle.even() = copy(lineBreak = balanced)
 
 @Composable
 fun StudyTheme(content: @Composable () -> Unit) {
-    C.dark = isSystemInDarkTheme()
+    C.load()
+    val system = isSystemInDarkTheme()
+    C.dark = if (C.mode == 1) false else if (C.mode == 2) true else system
+    // the status and navigation icons follow the app's theme, not only the phone's
+    val view = LocalView.current
+    SideEffect {
+        (view.context as? android.app.Activity)?.window?.let { w ->
+            val bars = WindowCompat.getInsetsController(w, view)
+            bars.isAppearanceLightStatusBars = !C.dark
+            bars.isAppearanceLightNavigationBars = !C.dark
+        }
+    }
     val scheme = if (C.dark) darkColorScheme() else lightColorScheme()
     val base = Typography()
     MaterialTheme(

@@ -5,12 +5,24 @@ import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class StudyApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Store.init(this)
+    }
+}
+
+/** Background work that must never take the app down with it. */
+fun CoroutineScope.launchSafe(block: suspend () -> Unit) {
+    launch {
+        try {
+            block()
+        } catch (e: Exception) {
+            // best effort
+        }
     }
 }
 
@@ -33,6 +45,7 @@ object Store {
         prefs = Prefs(app)
         Classifier.init(db)
         Known.firstRun(app, prefs)
+        try { Reminders.schedule(app) } catch (e: Exception) { /* set again on the next start */ }
         if (!prefs.booksUpdated) {
             // chapter tags cached from the old textbooks would point at chapters that no longer exist
             try { db.chapClear() } catch (e: Exception) { /* nothing cached */ }

@@ -56,6 +56,15 @@ The streak goes by calendar days, and study time resets at midnight:
 
 **Pause everything** (Settings) stops tracking, screen reading, overlays and limits for up to 2 hours, then resumes by itself. Pausing quits a running focus session.
 
+## Dashboard, themes and reminders
+
+- **Dashboard:** today's minutes and the focus button are largest, then streak and revision, the week, and small totals.
+- **Appearance:** light, dark or follow the phone, in five colours. Settings are grouped.
+- **Evening reminder** when the goal is not met, and **revision reminders** 1, 7 and 30 days after you study a chapter.
+- **Home screen widget** with today's minutes and streak.
+- **Weekly backup** to a folder you choose.
+- **Quiz after focus sessions** (experimental, needs an AI key).
+
 ## Ultra focus
 
 A focus session with the front camera open from start to end. Sit on a chair with the phone in front of you, face well lit.

@@ -143,6 +143,8 @@ fun InsightsScreen(tick: Long) {
     }
     val whenText = listOf("today", "the last 7 days", "the last 30 days")[range]
 
+    val slide = slideFor(range)
+
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -168,7 +170,7 @@ fun InsightsScreen(tick: Long) {
 
         if (ins.studyMin == 0) {
             item {
-                Pop(Modifier.fillMaxWidth().appear(0), color = C.Soft) {
+                Pop(slide.fillMaxWidth().appear(0), color = C.Soft) {
                     Text("No study time for $whenText yet", fontWeight = FontWeight.ExtraBold)
                     Text("Study for a few minutes and your patterns show up here.", fontSize = 13.sp)
                 }
@@ -177,13 +179,13 @@ fun InsightsScreen(tick: Long) {
         }
 
         item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(slide.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 StatTile(Modifier.weight(1f), ins.studyMin, "min", "studied in total", C.MintTint, 0)
                 StatTile(Modifier.weight(1f), ins.breaks, if (ins.breaks == 1) "break" else "breaks", "breaks taken", C.Yellow, 1)
             }
         }
         item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(slide.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 StatTile(Modifier.weight(1f), ins.longestMin, "min", "longest focus stretch", C.Lilac, 2)
                 StatTile(Modifier.weight(1f), ins.avgSessionMin, "min", "average stretch", C.Peach, 3)
             }
@@ -198,7 +200,7 @@ fun InsightsScreen(tick: Long) {
         }
 
         item {
-            Pop(Modifier.fillMaxWidth().appear(4)) {
+            Pop(slide.fillMaxWidth().appear(4)) {
                 Head(Icons.Rounded.Schedule, "When you study best")
                 Spacer(Modifier.height(6.dp))
                 if (ins.bestHourLabel.isNotBlank()) {
@@ -214,7 +216,7 @@ fun InsightsScreen(tick: Long) {
 
         if (ins.modes.isNotEmpty()) {
             item {
-                Pop(Modifier.fillMaxWidth().appear(5)) {
+                Pop(slide.fillMaxWidth().appear(5)) {
                     Head(Icons.Rounded.Timer, "How you study")
                     Spacer(Modifier.height(10.dp))
                     RankBars(ins.modes.map { Ranked(modeName(it.name), it.min) }, C.Blue)
@@ -223,7 +225,7 @@ fun InsightsScreen(tick: Long) {
         }
 
         item {
-            Pop(Modifier.fillMaxWidth().appear(6), color = C.MintTint) {
+            Pop(slide.fillMaxWidth().appear(6), color = C.MintTint) {
                 Head(Icons.Rounded.School, "Subjects")
                 Spacer(Modifier.height(6.dp))
                 if (ins.subjects.isEmpty() || ins.taggedMin < 5) {
@@ -243,7 +245,7 @@ fun InsightsScreen(tick: Long) {
         }
 
         item {
-            Pop(Modifier.fillMaxWidth().appear(7)) {
+            Pop(slide.fillMaxWidth().appear(7)) {
                 Head(Icons.Rounded.PlayCircle, "Channels you learn from")
                 Spacer(Modifier.height(10.dp))
                 if (ins.channels.isEmpty()) {

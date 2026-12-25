@@ -246,6 +246,28 @@ object Ai {
         return Pair(Pair(id, conf), "")
     }
 
+    private const val QUIZ_SYSTEM =
+        "You write short school quizzes. Reply with ONLY one JSON object and nothing else, in exactly this shape: " +
+            "{\"questions\":[{\"q\":\"...\",\"options\":[\"...\",\"...\",\"...\",\"...\"],\"answer\":<index 0-3 of the correct option>}]}. " +
+            "Exactly 3 questions, factual, with one clearly correct option each."
+
+    /** Three checked questions on [topic], or null when the reply cannot be trusted. */
+    suspend fun quiz(topic: String): List<QuizQ>? = withContext(Dispatchers.IO) {
+        val (reply, _) = ask("Topic: \"" + clean(topic) + "\"", QUIZ_SYSTEM)
+        if (reply == null) return@withContext null
+        try {
+            val a = JSONObject(reply.substring(reply.indexOf('{'), reply.lastIndexOf('}') + 1)).getJSONArray("questions")
+            val out = (0 until a.length()).map { i ->
+                val o = a.getJSONObject(i)
+                val opts = o.getJSONArray("options")
+                QuizQ(o.getString("q"), (0 until opts.length()).map { opts.getString(it) }, o.getInt("answer"))
+            }.filter { it.question.isNotBlank() && it.options.size == 4 && it.options.toSet().size == 4 && it.answer in 0..3 }
+            out.take(3).takeIf { it.size == 3 }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     /** Used by the Settings "Test" button. */
     suspend fun test(): String = withContext(Dispatchers.IO) {
         val p = Store.prefs

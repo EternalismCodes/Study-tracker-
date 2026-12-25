@@ -155,6 +155,33 @@ class Prefs(c: Context) {
     var focusUltra: Int
         get() = sp.getInt("focusUltra", 0)
         set(v) = edit { putInt("focusUltra", v) }
+    var remindOn: Boolean
+        get() = sp.getBoolean("remindOn", true)
+        set(v) = edit { putBoolean("remindOn", v) }
+    var remindHour: Int
+        get() = sp.getInt("remindHour", 21)
+        set(v) = edit { putInt("remindHour", v) }
+    var reviseOn: Boolean
+        get() = sp.getBoolean("reviseOn", true)
+        set(v) = edit { putBoolean("reviseOn", v) }
+    var backupFolder: String
+        get() = sp.getString("backupFolder", "") ?: ""
+        set(v) = edit { putString("backupFolder", v) }
+    var lastBackup: Long
+        get() = sp.getLong("lastBackup", 0L)
+        set(v) = edit { putLong("lastBackup", v) }
+    var quizOn: Boolean
+        get() = sp.getBoolean("quizOn", false)
+        set(v) = edit { putBoolean("quizOn", v) }
+    var quizDoneFor: Long
+        get() = sp.getLong("quizDoneFor", -1L)
+        set(v) = edit { putLong("quizDoneFor", v) }
+    var themeMode: Int
+        get() = sp.getInt("themeMode", 0)
+        set(v) = edit { putInt("themeMode", v) }
+    var accent: Int
+        get() = sp.getInt("accent", 0)
+        set(v) = edit { putInt("accent", v) }
     var focusNotes: String
         get() = sp.getString("focusNotes", "[]") ?: "[]"
         set(v) = edit { putString("focusNotes", v) }
@@ -326,6 +353,6 @@ class Prefs(c: Context) {
     companion object {
         /** Never exported: secrets and things tied to this install. */
         const val MAX_PAUSE_MIN = 120
-        private val BACKUP_SKIP = setOf("apiKey", "pdfFolder", "guardPausedUntil", "trackingOn", "pausedUntil")
+        private val BACKUP_SKIP = setOf("apiKey", "pdfFolder", "guardPausedUntil", "trackingOn", "pausedUntil", "backupFolder", "lastBackup")
     }
 }

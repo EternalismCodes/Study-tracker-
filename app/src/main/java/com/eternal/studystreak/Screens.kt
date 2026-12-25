@@ -1,6 +1,14 @@
 package com.eternal.studystreak
 
 import android.content.Context
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Animatable
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -103,31 +111,40 @@ import java.time.LocalDate
 
 @Composable
 fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(C.Soft)
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        options.forEachIndexed { i, label ->
-            val bg by animateColorAsState(if (i == selected) C.Purple else Color.Transparent, tween(250), label = "seg")
-            Box(
-                Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(bg)
-                    .clickable { onSelect(i) }
-                    .padding(vertical = 10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    label, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-                    color = if (i == selected) C.OnAccent else C.Ink
-                )
+    BoxWithConstraints(Modifier.fillMaxWidth().clip(Squircle(18.dp)).background(C.Soft).padding(4.dp)) {
+        val cell = maxWidth / options.size
+        val x by animateDpAsState(cell * selected, spring(dampingRatio = 0.75f, stiffness = 350f), label = "seg")
+        Box(Modifier.offset(x = x).width(cell).height(44.dp).clip(Squircle(14.dp)).background(C.Purple))
+        Row(Modifier.fillMaxWidth()) {
+            options.forEachIndexed { i, label ->
+                val color by animateColorAsState(if (i == selected) C.OnAccent else C.Ink, tween(200), label = "segText")
+                Box(
+                    Modifier.weight(1f).height(44.dp).clip(Squircle(14.dp)).clickable { onSelect(i) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, color = color)
+                }
             }
         }
+    }
+}
+
+/** Content below a tab strip slides in from the side you moved towards. */
+@Composable
+fun slideFor(index: Int): Modifier {
+    val x = remember { Animatable(0f) }
+    var last by remember { mutableIntStateOf(index) }
+    LaunchedEffect(index) {
+        if (index != last) {
+            val from = if (index > last) 1f else -1f
+            last = index
+            x.snapTo(from)
+            x.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 260f))
+        }
+    }
+    return Modifier.graphicsLayer {
+        translationX = x.value * size.width * 0.6f
+        alpha = 1f - kotlin.math.abs(x.value).coerceAtMost(1f) * 0.7f
     }
 }
 
@@ -220,6 +237,8 @@ fun ActivityScreen(tick: Long) {
     val hidden by PendingDelete.ids.collectAsState()
     val rows = all.filter { it.id !in hidden }
 
+    val slide = slideFor(offset)
+
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -270,7 +289,7 @@ fun ActivityScreen(tick: Long) {
         }
         itemsIndexed(rows, key = { _, r -> r.id }) { i, r ->
             Pop(
-                Modifier.fillMaxWidth().appear(i),
+                Modifier.fillMaxWidth().then(slide).appear(i),
                 color = if (r.id in selected) C.Rose else if (r.study) C.MintTint else C.Card,
                 onClick = {
                     if (selecting) selected = if (r.id in selected) selected - r.id else selected + r.id
@@ -708,6 +727,7 @@ fun SettingsScreen(resumes: Int) {
     val acc = remember(resumes) { Perms.accessibility(ctx) }
     val batt = remember(resumes) { Perms.battery(ctx) }
     var showProvider by remember { mutableStateOf(false) }
+    var open by rememberSaveable { mutableIntStateOf(if (usage && notif) 0 else 7) }
 
     pendingImport?.let { uri ->
         AlertDialog(
@@ -731,6 +751,14 @@ fun SettingsScreen(resumes: Int) {
     ) {
         item { Text("Settings", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = C.Ink) }
 
+        item(key = "g1") { GroupHeader(Icons.Rounded.Palette, "Appearance", "Light, dark and colour", open == 1) { open = if (open == 1) 0 else 1 } }
+        if (open == 1) {
+        item { AppearanceCard() }
+
+        }
+
+        item(key = "g2") { GroupHeader(Icons.Rounded.School, "Study", "Daily goal and subjects", open == 2) { open = if (open == 2) 0 else 2 } }
+        if (open == 2) {
         item {
             Pop(Modifier.fillMaxWidth().appear(0), color = C.Yellow) {
                 SectionTitle(Icons.Rounded.Timer, "Daily goal", C.Ink)
@@ -796,21 +824,135 @@ fun SettingsScreen(resumes: Int) {
             }
         }
 
+        }
+
+        item(key = "g3") { GroupHeader(Icons.Rounded.Notifications, "Reminders", "Evening nudge and revision", open == 3) { open = if (open == 3) 0 else 3 } }
+        if (open == 3) {
+        item { ReminderCard() }
+
+        }
+
+        item(key = "g4") { GroupHeader(Icons.Rounded.Shield, "Limits", "Distraction guard and pause", open == 4) { open = if (open == 4) 0 else 4 } }
+        if (open == 4) {
         item {
-            Pop(Modifier.fillMaxWidth().appear(2)) {
-                SectionTitle(Icons.Rounded.Lock, "Permissions")
-                PermRow("Usage access", "Needed to know which app is in front.", usage) {
-                    openSettings(ctx, Settings.ACTION_USAGE_ACCESS_SETTINGS)
+            Pop(Modifier.fillMaxWidth().appear(5), color = C.Rose) {
+                SectionTitle(Icons.Rounded.Shield, "Distraction guard", C.Pink)
+                Text(
+                    "Give non-study content a daily time budget. When it is used up, only study content works. Needs advanced mode.",
+                    fontSize = 12.sp
+                )
+                if (!adv) {
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Ic(Icons.Rounded.Warning, C.Pink, 18.dp)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Turn on Advanced mode above first.", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
-                PermRow("Notification access", "Lets StudyStreak read the YouTube title and play state, even with the screen off.", notif) {
-                    openSettings(ctx, Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                SwitchRow("Limit entertainment", "Non-study YouTube including Shorts, plus entertainment apps if you leave them on below. Games are never limited. A short reminder shows every 3 minutes.", guardYt) {
+                    if (it || p.useLoosen("yt")) {
+                        guardYt = it
+                        p.guardYt = it
+                    } else limitMsg = "You already loosened this limit today."
                 }
-                PermRow("Battery: unrestricted", "Stops Android from killing the tracker in the background.", batt) {
-                    openSettings(ctx, Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                if (guardYt) {
+                    Text("${ytLimit.toInt()} minutes a day", fontWeight = FontWeight.Bold)
+                    Slider(
+                        value = ytLimit,
+                        onValueChange = { ytLimit = it },
+                        onValueChangeFinished = {
+                            if (!p.changeYtLimit(ytLimit.toInt())) { ytLimit = p.ytLimitMin.toFloat(); limitMsg = "You already loosened this limit today." }
+                        },
+                        valueRange = 0f..180f,
+                        steps = 35,
+                        colors = SliderDefaults.colors(thumbColor = C.Ink, activeTrackColor = C.Pink)
+                    )
+                    SwitchRow("Include Instagram, Facebook, Netflix and similar", "Social and video apps share the same daily budget. No AI is used on them.", guardFun) {
+                        if (it || p.useLoosen("yt")) {
+                            guardFun = it
+                            p.guardFun = it
+                        } else limitMsg = "You already loosened this limit today."
+                    }
+                    SwitchRow("Block Shorts completely", "Shorts never play, even within your budget.", shorts) {
+                        if (it || p.useLoosen("yt")) {
+                            shorts = it
+                            p.blockShorts = it
+                        } else limitMsg = "You already loosened this limit today."
+                    }
+                }
+                SwitchRow("Limit non-study websites and Google", "Browsers and the Google app. Study pages stay open.", guardWeb) {
+                    if (it || p.useLoosen("web")) {
+                        guardWeb = it
+                        p.guardWeb = it
+                    } else limitMsg = "You already loosened this limit today."
+                }
+                Text("Lower limits any time. Raising one or switching a block off works once a day.", fontSize = 12.sp)
+                if (limitMsg.isNotBlank()) Text(limitMsg, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = C.Pink)
+                if (guardWeb) {
+                    Text("${webLimit.toInt()} minutes a day", fontWeight = FontWeight.Bold)
+                    Slider(
+                        value = webLimit,
+                        onValueChange = { webLimit = it },
+                        onValueChangeFinished = {
+                            if (!p.changeWebLimit(webLimit.toInt())) { webLimit = p.webLimitMin.toFloat(); limitMsg = "You already loosened this limit today." }
+                        },
+                        valueRange = 0f..180f,
+                        steps = 35,
+                        colors = SliderDefaults.colors(thumbColor = C.Ink, activeTrackColor = C.Pink)
+                    )
                 }
             }
         }
 
+        item {
+            val tick by Store.changed.collectAsState()
+            var second by remember { mutableIntStateOf(0) }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    kotlinx.coroutines.delay(5000)
+                    second++
+                }
+            }
+            val paused = remember(tick, second) { !p.trackingOn }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Pause everything", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                    Text(
+                        if (paused) "Paused until ${clockTime(p.pausedUntil)}. It resumes by itself."
+                        else "Stops tracking, screen reading and overlays for up to 2 hours." +
+                            if (Focus.active()) " Quits your focus session and costs ${Focus.quitCost()} XP." else "",
+                        fontSize = 11.sp
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                TextButton(onClick = { if (paused) Pause.resume(ctx) else choosingPause = true }) {
+                    Text(if (paused) "Resume" else "Pause", color = C.Pink, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                }
+            }
+            if (choosingPause) {
+                AlertDialog(
+                    onDismissRequest = { choosingPause = false },
+                    title = { Text("Pause for how long?") },
+                    text = {
+                        Column {
+                            listOf(15 to "15 minutes", 30 to "30 minutes", 60 to "1 hour", 120 to "2 hours").forEach { (min, label) ->
+                                TextButton(onClick = { choosingPause = false; Pause.start(ctx, min) }) { Text(label) }
+                            }
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = { choosingPause = false }) { Text("Cancel") } }
+                )
+            }
+        }
+
+        }
+
+        item(key = "g5") { GroupHeader(Icons.Rounded.Psychology, "Smart features", "Detection, AI and quiz", open == 5) { open = if (open == 5) 0 else 5 } }
+        if (open == 5) {
         item {
             Pop(Modifier.fillMaxWidth().appear(3)) {
                 SectionTitle(Icons.Rounded.Tune, "Detection mode")
@@ -940,75 +1082,13 @@ fun SettingsScreen(resumes: Int) {
             }
         }
 
-        item {
-            Pop(Modifier.fillMaxWidth().appear(5), color = C.Rose) {
-                SectionTitle(Icons.Rounded.Shield, "Distraction guard", C.Pink)
-                Text(
-                    "Give non-study content a daily time budget. When it is used up, only study content works. Needs advanced mode.",
-                    fontSize = 12.sp
-                )
-                if (!adv) {
-                    Spacer(Modifier.height(4.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Ic(Icons.Rounded.Warning, C.Pink, 18.dp)
-                        Spacer(Modifier.width(6.dp))
-                        Text("Turn on Advanced mode above first.", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-                SwitchRow("Limit entertainment", "Non-study YouTube including Shorts, plus entertainment apps if you leave them on below. Games are never limited. A short reminder shows every 3 minutes.", guardYt) {
-                    if (it || p.useLoosen("yt")) {
-                        guardYt = it
-                        p.guardYt = it
-                    } else limitMsg = "You already loosened this limit today."
-                }
-                if (guardYt) {
-                    Text("${ytLimit.toInt()} minutes a day", fontWeight = FontWeight.Bold)
-                    Slider(
-                        value = ytLimit,
-                        onValueChange = { ytLimit = it },
-                        onValueChangeFinished = {
-                            if (!p.changeYtLimit(ytLimit.toInt())) { ytLimit = p.ytLimitMin.toFloat(); limitMsg = "You already loosened this limit today." }
-                        },
-                        valueRange = 0f..180f,
-                        steps = 35,
-                        colors = SliderDefaults.colors(thumbColor = C.Ink, activeTrackColor = C.Pink)
-                    )
-                    SwitchRow("Include Instagram, Facebook, Netflix and similar", "Social and video apps share the same daily budget. No AI is used on them.", guardFun) {
-                        if (it || p.useLoosen("yt")) {
-                            guardFun = it
-                            p.guardFun = it
-                        } else limitMsg = "You already loosened this limit today."
-                    }
-                    SwitchRow("Block Shorts completely", "Shorts never play, even within your budget.", shorts) {
-                        if (it || p.useLoosen("yt")) {
-                            shorts = it
-                            p.blockShorts = it
-                        } else limitMsg = "You already loosened this limit today."
-                    }
-                }
-                SwitchRow("Limit non-study websites and Google", "Browsers and the Google app. Study pages stay open.", guardWeb) {
-                    if (it || p.useLoosen("web")) {
-                        guardWeb = it
-                        p.guardWeb = it
-                    } else limitMsg = "You already loosened this limit today."
-                }
-                Text("Lower limits any time. Raising one or switching a block off works once a day.", fontSize = 12.sp)
-                if (limitMsg.isNotBlank()) Text(limitMsg, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = C.Pink)
-                if (guardWeb) {
-                    Text("${webLimit.toInt()} minutes a day", fontWeight = FontWeight.Bold)
-                    Slider(
-                        value = webLimit,
-                        onValueChange = { webLimit = it },
-                        onValueChangeFinished = {
-                            if (!p.changeWebLimit(webLimit.toInt())) { webLimit = p.webLimitMin.toFloat(); limitMsg = "You already loosened this limit today." }
-                        },
-                        valueRange = 0f..180f,
-                        steps = 35,
-                        colors = SliderDefaults.colors(thumbColor = C.Ink, activeTrackColor = C.Pink)
-                    )
-                }
-            }
+        item { QuizSwitchCard() }
+
         }
+
+        item(key = "g6") { GroupHeader(Icons.Rounded.FolderOpen, "Data and backup", "Weekly backup, export, import", open == 6) { open = if (open == 6) 0 else 6 } }
+        if (open == 6) {
+        item { BackupCard() }
 
         item {
             Pop(Modifier.fillMaxWidth().appear(7)) {
@@ -1036,49 +1116,25 @@ fun SettingsScreen(resumes: Int) {
             }
         }
 
+        }
+
+        item(key = "g7") { GroupHeader(Icons.Rounded.Lock, "Permissions", "What the app is allowed to do", open == 7) { open = if (open == 7) 0 else 7 } }
+        if (open == 7) {
         item {
-            val tick by Store.changed.collectAsState()
-            var second by remember { mutableIntStateOf(0) }
-            LaunchedEffect(Unit) {
-                while (true) {
-                    kotlinx.coroutines.delay(5000)
-                    second++
+            Pop(Modifier.fillMaxWidth().appear(2)) {
+                SectionTitle(Icons.Rounded.Lock, "Permissions")
+                PermRow("Usage access", "Needed to know which app is in front.", usage) {
+                    openSettings(ctx, Settings.ACTION_USAGE_ACCESS_SETTINGS)
+                }
+                PermRow("Notification access", "Lets StudyStreak read the YouTube title and play state, even with the screen off.", notif) {
+                    openSettings(ctx, Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                }
+                PermRow("Battery: unrestricted", "Stops Android from killing the tracker in the background.", batt) {
+                    openSettings(ctx, Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
                 }
             }
-            val paused = remember(tick, second) { !p.trackingOn }
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Pause everything", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
-                    Text(
-                        if (paused) "Paused until ${clockTime(p.pausedUntil)}. It resumes by itself."
-                        else "Stops tracking, screen reading and overlays for up to 2 hours." +
-                            if (Focus.active()) " Quits your focus session and costs ${Focus.quitCost()} XP." else "",
-                        fontSize = 11.sp
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                TextButton(onClick = { if (paused) Pause.resume(ctx) else choosingPause = true }) {
-                    Text(if (paused) "Resume" else "Pause", color = C.Pink, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
-                }
-            }
-            if (choosingPause) {
-                AlertDialog(
-                    onDismissRequest = { choosingPause = false },
-                    title = { Text("Pause for how long?") },
-                    text = {
-                        Column {
-                            listOf(15 to "15 minutes", 30 to "30 minutes", 60 to "1 hour", 120 to "2 hours").forEach { (min, label) ->
-                                TextButton(onClick = { choosingPause = false; Pause.start(ctx, min) }) { Text(label) }
-                            }
-                        }
-                    },
-                    confirmButton = { TextButton(onClick = { choosingPause = false }) { Text("Cancel") } }
-                )
-            }
+        }
+
         }
 
         item {

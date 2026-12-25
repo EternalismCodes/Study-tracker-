@@ -61,7 +61,9 @@ fun PagedApp(tabs: List<Tab>, pager: PagerState, page: @Composable (Int) -> Unit
 
     Scaffold(
         containerColor = C.Cream,
-        bottomBar = { FloatingBar(tabs, pager) { i -> scope.launch { pager.animateScrollToPage(i) } } }
+        bottomBar = { FloatingBar(tabs, pager) { i ->
+            scope.launch { pager.animateScrollToPage(i, animationSpec = spring(dampingRatio = 0.9f, stiffness = 180f)) }
+        } }
     ) { pad ->
         Box(
             Modifier.padding(pad).graphicsLayer {
@@ -75,8 +77,8 @@ fun PagedApp(tabs: List<Tab>, pager: PagerState, page: @Composable (Int) -> Unit
                 Box(
                     Modifier.fillMaxSize().graphicsLayer {
                         val away = ((pager.currentPage - i) + pager.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
-                        alpha = 1f - 0.5f * away
-                        val s = 1f - 0.05f * away
+                        alpha = 1f - 0.25f * away
+                        val s = 1f - 0.08f * away
                         scaleX = s
                         scaleY = s
                     }
