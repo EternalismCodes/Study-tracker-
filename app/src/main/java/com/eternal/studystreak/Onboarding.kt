@@ -1,5 +1,6 @@
 package com.eternal.studystreak
 
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -75,8 +76,8 @@ fun TopicGrid(selected: Set<String>, onToggle: (String) -> Unit) {
 
 @Composable
 private fun TopicChip(name: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val bg by animateColorAsState(if (on) C.Purple else Color.White, tween(250), label = "chip")
-    val fg = if (on) Color.White else C.Ink
+    val bg by animateColorAsState(if (on) C.Purple else C.Card, tween(250), label = "chip")
+    val fg = if (on) C.OnAccent else C.Ink
     val shape = RoundedCornerShape(16.dp)
     Row(
         modifier
@@ -247,11 +248,11 @@ fun Onboarding() {
                         p.onboarded = true
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = C.Purple, contentColor = Color.White)
+                colors = ButtonDefaults.buttonColors(containerColor = C.Purple, contentColor = C.OnAccent)
             ) {
                 Text(if (step < last) "Next" else "Start studying", fontWeight = FontWeight.ExtraBold)
                 Spacer(Modifier.width(6.dp))
-                Ic(Icons.Rounded.ArrowForward, Color.White, 18.dp)
+                Ic(Icons.Rounded.ArrowForward, C.OnAccent, 18.dp)
             }
         }
     }

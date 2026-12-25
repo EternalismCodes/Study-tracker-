@@ -124,7 +124,7 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
             ) {
                 Text(
                     label, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-                    color = if (i == selected) Color.White else C.Ink
+                    color = if (i == selected) C.OnAccent else C.Ink
                 )
             }
         }
@@ -132,7 +132,7 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
 }
 
 @Composable
-private fun SectionTitle(icon: ImageVector, text: String, tint: Color = C.Purple) {
+fun SectionTitle(icon: ImageVector, text: String, tint: Color = C.Purple) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Ic(icon, tint, 26.dp)
         Spacer(Modifier.width(8.dp))
@@ -141,7 +141,7 @@ private fun SectionTitle(icon: ImageVector, text: String, tint: Color = C.Purple
 }
 
 @Composable
-private fun BudgetBar(label: String, usedMin: Int, limitMin: Int) {
+fun BudgetBar(label: String, usedMin: Int, limitMin: Int) {
     val frac = if (limitMin <= 0) 1f else (usedMin / limitMin.toFloat()).coerceIn(0f, 1f)
     val f by animateFloatAsState(frac, tween(800), label = "budget")
     val col = if (frac >= 0.8f) C.Pink else C.Blue
@@ -174,7 +174,7 @@ private fun LegendDot(color: Color, text: String) {
 
 /** The engine could not decide, so it asks. Answers are remembered and fix the time already booked. */
 @Composable
-private fun AskCard(q: Question) {
+fun AskCard(q: Question) {
     val ctx = LocalContext.current
     Pop(Modifier.fillMaxWidth().appear(0), color = C.Yellow) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -188,316 +188,13 @@ private fun AskCard(q: Question) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
                 onClick = { Ask.answer(ctx, q, true) },
-                colors = ButtonDefaults.buttonColors(containerColor = C.Purple, contentColor = Color.White)
+                colors = ButtonDefaults.buttonColors(containerColor = C.Purple, contentColor = C.OnAccent)
             ) { Text("Study") }
             Button(
                 onClick = { Ask.answer(ctx, q, false) },
-                colors = ButtonDefaults.buttonColors(containerColor = C.Ink, contentColor = Color.White)
+                colors = ButtonDefaults.buttonColors(containerColor = C.Ink, contentColor = C.Cream)
             ) { Text("Not study") }
             TextButton(onClick = { Ask.dismiss(q) }) { Text("Later", color = C.Ink) }
-        }
-    }
-}
-
-// ------------------------------------------------------------------ HOME
-
-@Composable
-fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String>, onFix: () -> Unit) {
-    val p = Store.prefs
-    val day = remember(tick) { LocalDate.now().toString() }
-    val ytUsed = remember(tick) { Store.db.usage(day, "yt") / 60 }
-    val webUsed = remember(tick) { Store.db.usage(day, "web") / 60 }
-    val asks by Ask.pending.collectAsState()
-
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        item {
-            Row(Modifier.appear(0), verticalAlignment = Alignment.CenterVertically) {
-                Pulse { m -> Ic(Icons.Rounded.LocalFireDepartment, C.Orange, 36.dp, m) }
-                Spacer(Modifier.width(8.dp))
-                Text("StudyStreak", fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, color = C.Ink)
-            }
-        }
-
-        if (!p.trackingOn) {
-            item {
-                val ctx = LocalContext.current
-                Pop(Modifier.fillMaxWidth().appear(0), color = C.Soft) {
-                    Text("Paused until ${clockTime(p.pausedUntil)}", fontWeight = FontWeight.ExtraBold)
-                    Text("Nothing is tracked, read or shown. It resumes by itself.", fontSize = 13.sp)
-                    Spacer(Modifier.height(8.dp))
-                    Button(
-                        onClick = {
-                            Pause.resume(ctx)
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = C.Purple, contentColor = Color.White)
-                    ) { Text("Resume now") }
-                }
-            }
-        }
-
-        items(asks.take(3), key = { it.id }) { q -> AskCard(q) }
-
-        if (missing.isNotEmpty()) {
-            item {
-                Pop(Modifier.fillMaxWidth().appear(1), color = C.Yellow, onClick = onFix) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Ic(Icons.Rounded.Warning, C.Ink, 24.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Finish setup to start tracking", fontWeight = FontWeight.ExtraBold, color = C.Ink)
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text("Still needed: ${missing.joinToString(", ")}. Tap to open Settings.", color = C.Ink)
-                }
-            }
-        }
-
-        if (java.time.LocalDate.now().dayOfWeek == java.time.DayOfWeek.SUNDAY) {
-            item { WeeklyReportCard(tick) }
-        }
-        item { FocusCard(tick) }
-        item { WalletCard(tick) }
-
-        // streak
-        item {
-            Pop(
-                Modifier.fillMaxWidth().appear(1),
-                brush = Brush.horizontalGradient(listOf(C.Pink, C.Orange))
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Pulse { m -> Ic(Icons.Rounded.LocalFireDepartment, Color.White, 72.dp, m) }
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            AnimatedNumber(s.streak, 44.sp, Color.White)
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                if (s.streak == 1) "day" else "days", color = Color.White,
-                                fontWeight = FontWeight.ExtraBold, fontSize = 20.sp,
-                                modifier = Modifier.padding(bottom = 8.dp)
-                            )
-                        }
-                        Text("current streak  |  best ${s.best}", color = Color.White, fontWeight = FontWeight.Bold)
-                        if (s.savedInStreak > 0) {
-                            Text(
-                                "${s.savedInStreak} saved day${if (s.savedInStreak == 1) "" else "s"} kept it alive",
-                                color = Color.White, fontSize = 12.sp
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // today ring
-        item {
-            Pop(Modifier.fillMaxWidth().appear(2)) {
-                Text("Today", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
-                Spacer(Modifier.height(8.dp))
-                val prog by animateFloatAsState(
-                    targetValue = (s.todayMin / goal.toFloat()).coerceIn(0f, 1f),
-                    animationSpec = tween(1100),
-                    label = "ring"
-                )
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(180.dp), contentAlignment = Alignment.Center) {
-                        Canvas(Modifier.fillMaxSize()) {
-                            val sw = 24.dp.toPx()
-                            val tl = Offset(sw / 2, sw / 2)
-                            val sz = Size(size.width - sw, size.height - sw)
-                            drawArc(
-                                C.Soft, -90f, 360f, false, topLeft = tl, size = sz,
-                                style = Stroke(sw, cap = StrokeCap.Round)
-                            )
-                            drawArc(
-                                if (s.todayMin >= goal) C.Mint else C.Purple, -90f, 360f * prog, false,
-                                topLeft = tl, size = sz, style = Stroke(sw, cap = StrokeCap.Round)
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            AnimatedNumber(s.todayMin, 46.sp)
-                            Text("of $goal min", color = C.Ink)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                val (msg, icon, tint) = when {
-                    s.todayState == DayState.COUNTED ->
-                        Triple("Goal reached. Today counts. Tomorrow you have until midnight for the next one.", Icons.Rounded.CheckCircle, C.Purple)
-                    s.todayState == DayState.SAVED ->
-                        Triple("Goal reached. Your streak is saved. Tomorrow adds a day again.", Icons.Rounded.Shield, C.Orange)
-                    s.streak == 0 ->
-                        Triple("Reach your goal to start a streak.", Icons.Rounded.Timer, C.Ink)
-                    s.saveToday ->
-                        Triple("You missed yesterday. Reach your goal before midnight to save your streak. It will not add a day.", Icons.Rounded.Timer, C.Orange)
-                    else ->
-                        Triple("Reach your goal any time before midnight to add a day.", Icons.Rounded.Timer, C.Ink)
-                }
-                Row(verticalAlignment = Alignment.Top) {
-                    Ic(icon, tint, 22.dp)
-                    Spacer(Modifier.width(6.dp))
-                    Text(msg, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = tint)
-                }
-            }
-        }
-
-        // live + meter
-        item {
-            val icon = when (live.status) {
-                "studying" -> Icons.Rounded.School
-                "distracted" -> Icons.Rounded.PlayCircle
-                "other" -> Icons.Rounded.PhoneAndroid
-                else -> Icons.Rounded.Bedtime
-            }
-            val text = when (live.status) {
-                "studying" -> "Studying: ${live.label}"
-                "distracted" -> "Not study: ${live.label}"
-                "other" -> "Using ${live.label}"
-                else -> "Nothing tracked right now"
-            }
-            val bg by animateColorAsState(
-                if (live.status == "studying") C.Mint else if (live.status == "distracted") Color(0xFFFFD6E5) else C.Soft,
-                tween(500), label = "liveBg"
-            )
-            Pop(Modifier.fillMaxWidth().appear(3), color = bg) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Ic(icon, C.Ink, 32.dp)
-                    Spacer(Modifier.width(10.dp))
-                    Column {
-                        Text("Right now", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        Text(text, fontWeight = FontWeight.ExtraBold, maxLines = 2)
-                    }
-                }
-                if (live.status == "studying" || live.status == "distracted") {
-                    Spacer(Modifier.height(10.dp))
-                    Meter(live.score)
-                    if (live.tier.isNotBlank()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text("Decided by: ${live.tier}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                    if (live.status == "studying") {
-                        val chap by Chapters.now.collectAsState()
-                        if (chap.isNotBlank()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text("Chapter: $chap", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
-                        }
-                    }
-                }
-            }
-        }
-
-        // budgets
-        if (p.advanced && (p.guardYt || p.guardWeb)) {
-            item {
-                Pop(Modifier.fillMaxWidth().appear(4)) {
-                    SectionTitle(Icons.Rounded.Shield, "Non-study budget today")
-                    if (p.guardYt) BudgetBar("Entertainment (YouTube, Instagram...)", ytUsed, p.ytLimitMin)
-                    if (p.guardWeb) BudgetBar("Web and Google", webUsed, p.webLimitMin)
-                }
-            }
-        }
-
-        // level
-        item {
-            Pop(Modifier.fillMaxWidth().appear(4), color = C.Yellow) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Ic(Icons.Rounded.Star, C.Ink, 28.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Column {
-                        Text(s.levelName, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
-                        Text("${s.totalMin} XP total  |  1 minute = 1 XP", fontSize = 12.sp)
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                Text("${s.xpInLevel} / ${s.xpForLevel} XP to the next level", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(4.dp))
-                val xp by animateFloatAsState(
-                    (s.xpInLevel / s.xpForLevel.toFloat()).coerceIn(0.02f, 1f), tween(900), label = "xp"
-                )
-                Box(Modifier.fillMaxWidth().height(14.dp).clip(RoundedCornerShape(7.dp)).background(Color.White)) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth(xp)
-                            .height(14.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(C.Purple)
-                    )
-                }
-            }
-        }
-
-        // week
-        item {
-            Pop(Modifier.fillMaxWidth().appear(5)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("This week", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
-                    Text("${s.weekMin} min", fontWeight = FontWeight.Bold, color = C.Purple)
-                }
-                Spacer(Modifier.height(10.dp))
-                val maxMin = maxOf(s.week.maxOf { it.min }, goal, 1)
-                Row(
-                    Modifier.fillMaxWidth().height(150.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    s.week.forEachIndexed { i, d ->
-                        val barH by animateDpAsState(
-                            (90f * d.min / maxMin).coerceAtLeast(4f).dp,
-                            tween(700, delayMillis = i * 80),
-                            label = "bar"
-                        )
-                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("${d.min}", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, maxLines = 1)
-                            Spacer(Modifier.height(3.dp))
-                            Box(
-                                Modifier
-                                    .width(28.dp)
-                                    .height(barH)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        when (d.state) {
-                                            DayState.COUNTED -> C.Mint
-                                            DayState.SAVED -> C.Orange
-                                            DayState.NONE -> C.Purple
-                                        }
-                                    )
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(d.label, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    LegendDot(C.Mint, "counted")
-                    LegendDot(C.Orange, "saved")
-                    LegendDot(C.Purple, "under goal")
-                }
-                Text("Numbers are minutes studied each day.", fontSize = 11.sp)
-            }
-        }
-
-        // milestones
-        item {
-            Pop(Modifier.fillMaxWidth().appear(6)) {
-                Text("Streak badges", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
-                Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    listOf(1, 3, 7, 14, 30, 100).forEach { m ->
-                        val got = s.best >= m
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Ic(
-                                if (got) Icons.Rounded.EmojiEvents else Icons.Rounded.Lock,
-                                if (got) C.Orange else Color(0xFFB8AEC9), 32.dp
-                            )
-                            Text("$m d", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
         }
     }
 }
@@ -516,11 +213,12 @@ private fun kindIcon(kind: String): ImageVector = when (kind) {
 fun ActivityScreen(tick: Long) {
     var offset by remember { mutableIntStateOf(0) }
     val day = LocalDate.now().minusDays(offset.toLong()).toString()
-    val rows = remember(tick, day) { Store.db.logs(day) }
+    val all = remember(tick, day) { Store.db.logs(day) }
     var picked by remember { mutableStateOf<LogRow?>(null) }
+    val rows = all.filter { it.id !in hidden }
     var selecting by remember { mutableStateOf(false) }
     var selected by remember(day) { mutableStateOf(setOf<Long>()) }
-    var confirmDelete by remember { mutableStateOf(false) }
+    val hidden by PendingDelete.ids.collectAsState()
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -528,7 +226,7 @@ fun ActivityScreen(tick: Long) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text("Activity", fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, color = C.Ink)
+            Text("Activity", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = C.Ink)
             Spacer(Modifier.height(10.dp))
             Segmented(listOf("Today", "Yesterday", "2 days ago"), offset) { offset = it }
             Spacer(Modifier.height(8.dp))
@@ -545,9 +243,19 @@ fun ActivityScreen(tick: Long) {
                         TextButton(onClick = {
                             selected = if (selected.size == rows.size) emptySet() else rows.map { it.id }.toSet()
                         }) { Text("All") }
-                        TextButton(onClick = { confirmDelete = true }, enabled = selected.isNotEmpty()) {
+                        TextButton(onClick = { PendingDelete.start(selected); selected = emptySet(); selecting = false }, enabled = selected.isNotEmpty()) {
                             Text("Delete (${selected.size})", color = C.Pink, fontWeight = FontWeight.ExtraBold)
                         }
+                    }
+                }
+            }
+        }
+        if (hidden.isNotEmpty()) {
+            item(key = "undo") {
+                Pop(Modifier.fillMaxWidth(), color = C.Rose) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Deleted ${hidden.size}. Their time leaves your totals.", Modifier.weight(1f), fontSize = 13.sp)
+                        TextButton(onClick = { PendingDelete.undo() }) { Text("Undo", fontWeight = FontWeight.Bold) }
                     }
                 }
             }
@@ -563,7 +271,7 @@ fun ActivityScreen(tick: Long) {
         itemsIndexed(rows, key = { _, r -> r.id }) { i, r ->
             Pop(
                 Modifier.fillMaxWidth().appear(i),
-                color = if (r.id in selected) Color(0xFFFFD6E5) else if (r.study) Color(0xFFD9FFF6) else Color.White,
+                color = if (r.id in selected) C.Rose else if (r.study) C.MintTint else C.Card,
                 onClick = {
                     if (selecting) selected = if (r.id in selected) selected - r.id else selected + r.id
                     else picked = r
@@ -580,7 +288,7 @@ fun ActivityScreen(tick: Long) {
                     Text(
                         if (r.study) "STUDY" else "NOT STUDY",
                         fontWeight = FontWeight.ExtraBold, fontSize = 11.sp,
-                        color = if (r.study) C.Ink else Color.White,
+                        color = C.OnAccent,
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .background(if (r.study) C.Mint else C.Pink)
@@ -591,24 +299,6 @@ fun ActivityScreen(tick: Long) {
                 Meter(r.score, showLabels = false, barHeight = 8.dp)
             }
         }
-    }
-
-    if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete ${selected.size} entries?") },
-            text = { Text("Their time comes out of that day, your XP and possibly your streak. This cannot be undone.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    Store.db.deleteLogs(selected, Store.prefs.goalMin)
-                    selected = emptySet()
-                    selecting = false
-                    confirmDelete = false
-                    Store.bump()
-                }) { Text("Delete", color = C.Pink) }
-            },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Keep") } }
-        )
     }
 
     picked?.let { r ->
@@ -642,11 +332,13 @@ fun ActivityScreen(tick: Long) {
 
 private data class AppInfo(val pkg: String, val label: String, val icon: ImageBitmap?)
 
+private var appCache: List<AppInfo>? = null
+
 @Composable
 fun SourcesScreen(tick: Long) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val apps by produceState(emptyList<AppInfo>()) {
+    val loaded by produceState(appCache) {
         value = withContext(Dispatchers.Default) {
             val pm = ctx.packageManager
             val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -669,7 +361,9 @@ fun SourcesScreen(tick: Long) {
                 }
                 .sortedBy { it.label.lowercase() }
         }
+        appCache = value
     }
+    val apps = loaded ?: emptyList()
     val p = Store.prefs
     var selected by remember(tick) { mutableStateOf(p.studyApps) }
     var pdfs by remember(tick) { mutableStateOf(p.pdfViewers) }
@@ -714,8 +408,13 @@ fun SourcesScreen(tick: Long) {
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
-            Text("Sources", fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, color = C.Ink)
+            Text("Sources", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = C.Ink)
             Text("Every minute in a study app counts as studying.", fontSize = 13.sp)
+        }
+        if (loaded == null) {
+            item(key = "loading") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { repeat(5) { Skeleton(64.dp) } }
+            }
         }
 
         if (suggestions.isNotEmpty()) {
@@ -730,7 +429,7 @@ fun SourcesScreen(tick: Long) {
                             selected = n
                             p.studyApps = n
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = C.Ink, contentColor = Color.White)
+                        colors = ButtonDefaults.buttonColors(containerColor = C.Ink, contentColor = C.Cream)
                     ) { Text("Add all ${suggestions.size}") }
                 }
             }
@@ -765,17 +464,17 @@ fun SourcesScreen(tick: Long) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = { pickFolder.launch(null) },
-                        colors = ButtonDefaults.buttonColors(containerColor = C.Purple, contentColor = Color.White)
+                        colors = ButtonDefaults.buttonColors(containerColor = C.Purple, contentColor = C.OnAccent)
                     ) {
-                        Ic(Icons.Rounded.FolderOpen, Color.White, 18.dp)
+                        Ic(Icons.Rounded.FolderOpen, C.OnAccent, 18.dp)
                         Spacer(Modifier.width(6.dp))
                         Text(if (allFilesOk) "Extra folder" else "Pick folder")
                     }
                     Button(
                         onClick = { pickPdf.launch(arrayOf("application/pdf")) },
-                        colors = ButtonDefaults.buttonColors(containerColor = C.Ink, contentColor = Color.White)
+                        colors = ButtonDefaults.buttonColors(containerColor = C.Ink, contentColor = C.Cream)
                     ) {
-                        Ic(Icons.Rounded.Search, Color.White, 18.dp)
+                        Ic(Icons.Rounded.Search, C.Cream, 18.dp)
                         Spacer(Modifier.width(6.dp))
                         Text("Check one PDF")
                     }
@@ -884,7 +583,7 @@ private fun ToggleRow(label: String, icon: ImageBitmap?, checked: Boolean, onCha
         Switch(
             checked = checked,
             onCheckedChange = onChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = C.Purple, checkedThumbColor = Color.White)
+            colors = SwitchDefaults.colors(checkedTrackColor = C.Purple, checkedThumbColor = C.OnAccent)
         )
     }
 }
@@ -925,7 +624,7 @@ fun PermRow(title: String, desc: String, ok: Boolean, onFix: () -> Unit) {
         if (!ok) {
             Button(
                 onClick = onFix,
-                colors = ButtonDefaults.buttonColors(containerColor = C.Purple, contentColor = Color.White)
+                colors = ButtonDefaults.buttonColors(containerColor = C.Purple, contentColor = C.OnAccent)
             ) { Text("Allow") }
         }
     }
@@ -942,7 +641,7 @@ private fun SwitchRow(title: String, desc: String, checked: Boolean, onChange: (
         Switch(
             checked = checked,
             onCheckedChange = onChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = C.Purple, checkedThumbColor = Color.White)
+            colors = SwitchDefaults.colors(checkedTrackColor = C.Purple, checkedThumbColor = C.OnAccent)
         )
     }
 }
@@ -1030,7 +729,7 @@ fun SettingsScreen(resumes: Int) {
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item { Text("Settings", fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, color = C.Ink) }
+        item { Text("Settings", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = C.Ink) }
 
         item {
             Pop(Modifier.fillMaxWidth().appear(0), color = C.Yellow) {
@@ -1157,7 +856,7 @@ fun SettingsScreen(resumes: Int) {
                         val bg by animateColorAsState(if (on) C.Purple else C.Soft, tween(250), label = "preset")
                         Text(
                             pr.name, fontWeight = FontWeight.Bold, fontSize = 13.sp,
-                            color = if (on) Color.White else C.Ink,
+                            color = if (on) C.OnAccent else C.Ink,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .background(bg)
@@ -1229,7 +928,7 @@ fun SettingsScreen(resumes: Int) {
                             testing = false
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = C.Ink, contentColor = Color.White)
+                    colors = ButtonDefaults.buttonColors(containerColor = C.Ink, contentColor = C.Cream)
                 ) { Text(if (testing) "Testing..." else "Test connection") }
                 if (testMsg.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))
@@ -1242,7 +941,7 @@ fun SettingsScreen(resumes: Int) {
         }
 
         item {
-            Pop(Modifier.fillMaxWidth().appear(5), color = Color(0xFFFFE9F1)) {
+            Pop(Modifier.fillMaxWidth().appear(5), color = C.Rose) {
                 SectionTitle(Icons.Rounded.Shield, "Distraction guard", C.Pink)
                 Text(
                     "Give non-study content a daily time budget. When it is used up, only study content works. Needs advanced mode.",
@@ -1323,11 +1022,11 @@ fun SettingsScreen(resumes: Int) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = { exportLauncher.launch("studystreak-backup-${LocalDate.now()}.json") },
-                        colors = ButtonDefaults.buttonColors(containerColor = C.Purple, contentColor = Color.White)
+                        colors = ButtonDefaults.buttonColors(containerColor = C.Purple, contentColor = C.OnAccent)
                     ) { Text("Export") }
                     Button(
                         onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                        colors = ButtonDefaults.buttonColors(containerColor = C.Ink, contentColor = Color.White)
+                        colors = ButtonDefaults.buttonColors(containerColor = C.Ink, contentColor = C.Cream)
                     ) { Text("Import") }
                 }
                 if (dataMsg.isNotBlank()) {
@@ -1402,5 +1101,28 @@ fun whenText(ms: Long): String {
     return "$day " + t.format(java.time.format.DateTimeFormatter.ofPattern("h:mm a"))
 }
 
-private fun clockTime(ms: Long): String =
+fun clockTime(ms: Long): String =
     java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date(ms))
+
+/** Rows leave the screen at once; the real delete waits a few seconds so it can be undone. */
+object PendingDelete {
+    val ids = kotlinx.coroutines.flow.MutableStateFlow<Set<Long>>(emptySet())
+    private var job: kotlinx.coroutines.Job? = null
+
+    fun start(picked: Set<Long>) {
+        job?.cancel()
+        ids.value = ids.value + picked
+        job = Store.scope.launch {
+            kotlinx.coroutines.delay(6000)
+            val gone = ids.value
+            Store.db.deleteLogs(gone, Store.prefs.goalMin)
+            Store.bump()
+            ids.value = emptySet()
+        }
+    }
+
+    fun undo() {
+        job?.cancel()
+        ids.value = emptySet()
+    }
+}

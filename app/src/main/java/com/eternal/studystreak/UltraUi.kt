@@ -4,6 +4,7 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -43,9 +44,9 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.delay
 
-private val Night = Color(0xFF140F2B)
+private val Night = Color(0xFF0F1C1A)
 @Composable
-private fun white() = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF2B1659))
+private fun white() = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF1C3B35))
 
 /** The two ultra options shown under the normal Start button. */
 @Composable
@@ -128,11 +129,12 @@ fun PaperScreen(state: FocusState, second: Int) {
     Column(
         Modifier.fillMaxSize().background(Color.Black)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { touched++ }
+            .safeDrawingPadding()
             .padding(28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Text(if (state.work) "PAPER BOOK FOCUS" else "BREAK", color = Color(0xFFB18CFF), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+        Text(if (state.work) "PAPER BOOK FOCUS" else "BREAK", color = Color(0xFF8FD3C3), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
         Text("%d:%02d".format(state.phaseLeftSec / 60, state.phaseLeftSec % 60), color = Color.White, fontSize = 72.sp, fontWeight = FontWeight.Light)
         Text(
             when {
@@ -149,7 +151,7 @@ fun PaperScreen(state: FocusState, second: Int) {
         }
         if (quitting) {
             Row {
-                TextButton(onClick = { Focus.quit() }) { Text("Quit, lose ${Focus.quitCost()} XP", color = Color(0xFFFF8AB5)) }
+                TextButton(onClick = { Focus.quit() }) { Text("Quit, lose ${Focus.quitCost()} XP", color = Color(0xFFF0A99F)) }
                 TextButton(onClick = { quitting = false }) { Text("Keep going", color = Color.White) }
             }
         } else {
@@ -170,6 +172,7 @@ fun UltraAlerts() {
     Column(
         Modifier.fillMaxSize().background(Night)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+            .safeDrawingPadding()
             .padding(28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center

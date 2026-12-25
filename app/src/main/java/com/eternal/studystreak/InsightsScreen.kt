@@ -1,5 +1,8 @@
 package com.eternal.studystreak
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.runtime.produceState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -135,7 +138,9 @@ private fun StatTile(modifier: Modifier, value: Int, unit: String, label: String
 @Composable
 fun InsightsScreen(tick: Long) {
     var range by remember { mutableIntStateOf(1) }
-    val ins = remember(tick, range) { computeInsights(INSIGHT_DAYS[range]) }
+    val loaded by produceState<Insights?>(null, tick, range) {
+        value = withContext(Dispatchers.IO) { computeInsights(INSIGHT_DAYS[range]) }
+    }
     val whenText = listOf("today", "the last 7 days", "the last 30 days")[range]
 
     LazyColumn(
@@ -144,9 +149,15 @@ fun InsightsScreen(tick: Long) {
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Text("Insights", fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, color = C.Ink)
+            Text("Insights", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = C.Ink)
             Spacer(Modifier.height(10.dp))
             Segmented(listOf("Today", "7 days", "30 days"), range) { range = it }
+        }
+
+        val ins = loaded
+        if (ins == null) {
+            item { Column(verticalArrangement = Arrangement.spacedBy(14.dp)) { repeat(4) { Skeleton(110.dp) } } }
+            return@LazyColumn
         }
 
         item { WeeklyReportCard(tick) }
@@ -167,14 +178,14 @@ fun InsightsScreen(tick: Long) {
 
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatTile(Modifier.weight(1f), ins.studyMin, "min", "studied in total", C.Mint, 0)
+                StatTile(Modifier.weight(1f), ins.studyMin, "min", "studied in total", C.MintTint, 0)
                 StatTile(Modifier.weight(1f), ins.breaks, if (ins.breaks == 1) "break" else "breaks", "breaks taken", C.Yellow, 1)
             }
         }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatTile(Modifier.weight(1f), ins.longestMin, "min", "longest focus stretch", Color(0xFFE6DBFF), 2)
-                StatTile(Modifier.weight(1f), ins.avgSessionMin, "min", "average stretch", Color(0xFFFFE1D1), 3)
+                StatTile(Modifier.weight(1f), ins.longestMin, "min", "longest focus stretch", C.Lilac, 2)
+                StatTile(Modifier.weight(1f), ins.avgSessionMin, "min", "average stretch", C.Peach, 3)
             }
         }
         item {
@@ -212,7 +223,7 @@ fun InsightsScreen(tick: Long) {
         }
 
         item {
-            Pop(Modifier.fillMaxWidth().appear(6), color = Color(0xFFD9FFF6)) {
+            Pop(Modifier.fillMaxWidth().appear(6), color = C.MintTint) {
                 Head(Icons.Rounded.School, "Subjects")
                 Spacer(Modifier.height(6.dp))
                 if (ins.subjects.isEmpty() || ins.taggedMin < 5) {
@@ -271,7 +282,7 @@ fun ClassChips(selected: Int, onPick: (Int) -> Unit) {
             val on = c == selected
             Text(
                 "Class $c", fontWeight = FontWeight.Bold, fontSize = 13.sp,
-                color = if (on) Color.White else C.Ink,
+                color = if (on) C.OnAccent else C.Ink,
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
                     .background(if (on) C.Purple else C.Soft)
@@ -302,8 +313,8 @@ private fun StrengthRow(s: Strength, index: Int) {
     val f by animateFloatAsState(s.score / 100f, tween(900, delayMillis = index * 90), label = "str")
     val tone = when (s.label) {
         "Strong" -> C.Mint
-        "Steady" -> C.Yellow
-        else -> Color(0xFFFFD6E5)
+        "Steady" -> C.Orange
+        else -> C.Rose
     }
     Column {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -330,7 +341,7 @@ fun ChapterBlock(tick: Long) {
     val status by Chapters.status.collectAsState()
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Pop(Modifier.fillMaxWidth().appear(0), color = if (cls == 0) C.Yellow else Color.White) {
+        Pop(Modifier.fillMaxWidth().appear(0), color = if (cls == 0) C.Yellow else C.Card) {
             Head(Icons.Rounded.School, "Your class", if (cls == 0) C.Ink else C.Purple)
             Spacer(Modifier.height(4.dp))
             Text(
@@ -348,7 +359,7 @@ fun ChapterBlock(tick: Long) {
             }
         }
 
-        Pop(Modifier.fillMaxWidth().appear(1), color = Color(0xFFE6DBFF)) {
+        Pop(Modifier.fillMaxWidth().appear(1), color = C.Lilac) {
             Head(Icons.Rounded.MenuBook, "Chapter you are on")
             Spacer(Modifier.height(6.dp))
             val cur = rep.current
@@ -387,7 +398,7 @@ fun ChapterBlock(tick: Long) {
             }
         }
 
-        Pop(Modifier.fillMaxWidth().appear(4), color = Color(0xFFD9FFF6)) {
+        Pop(Modifier.fillMaxWidth().appear(4), color = C.MintTint) {
             Head(Icons.Rounded.EmojiEvents, "Your strengths")
             Text(
                 "Worked out from how much, how regularly and how deeply you study each subject, and how much of the " +
@@ -422,7 +433,7 @@ fun ChapterBlock(tick: Long) {
                     Spacer(Modifier.height(8.dp))
                     Button(
                         onClick = { Chapters.analyzeAll() },
-                        colors = ButtonDefaults.buttonColors(containerColor = C.Purple, contentColor = Color.White)
+                        colors = ButtonDefaults.buttonColors(containerColor = C.Purple, contentColor = C.OnAccent)
                     ) { Text("Match with AI") }
                 }
                 if (status.isNotBlank()) {

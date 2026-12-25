@@ -103,6 +103,7 @@ object Focus {
 
     fun start(plan: FocusPlan, ultra: Int = 0) {
         val p = Store.prefs
+        if (state() != null) return // a second tap must not restart a running session
         p.focusPlan = plan.phases.joinToString(",") { "${it.min}${if (it.work) "w" else "b"}" }
         p.focusPickLeft = plan.pickSec
         p.focusUltra = ultra

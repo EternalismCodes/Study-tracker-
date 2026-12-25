@@ -385,9 +385,9 @@ class StudyAccessibilityService : AccessibilityService() {
     private fun timeText(): String = "%d:%02d".format(pillLeft / 60, pillLeft % 60)
 
     private fun accent(): Int = when {
-        pillLeft <= 60 -> 0xFFFF4D8D.toInt()
+        pillLeft <= 60 -> 0xFFE3968B.toInt()
         pillLeft <= 180 -> 0xFFFFA63D.toInt()
-        else -> 0xFF8B5CF6.toInt()
+        else -> 0xFF5E9E92.toInt()
     }
 
     private fun updatePill() {
@@ -668,11 +668,12 @@ class StudyAccessibilityService : AccessibilityService() {
         if (now - lastBlockAt < 2_500L) return
         lastBlockAt = now
         closeOffender(pkg, 0)
+        val offer = java.util.UUID.randomUUID().toString()
         val canBuy = block.offerSec > 0 && block.cost <= Xp.balance()
         showBlock(
             block.reason + " Study content still works.", "Limit reached",
             if (canBuy) "Buy ${block.offerSec / 60} min" else null
-        ) { Xp.buy(block.offerSec) }
+        ) { Xp.buy(block.offerSec, offer) }
     }
 
     private fun frontPkg(): String? = try {
@@ -728,10 +729,13 @@ class StudyAccessibilityService : AccessibilityService() {
         t.typeface = Typeface.DEFAULT_BOLD
         t.setTextColor(if (filled) Color.WHITE else 0xCCFFFFFF.toInt())
         t.setPadding(dp(18), dp(10), dp(18), dp(10))
+        t.minHeight = dp(48)
+        t.minWidth = dp(56)
+        t.gravity = Gravity.CENTER
         if (filled) {
             val bg = GradientDrawable()
             bg.cornerRadius = dp(20).toFloat()
-            bg.setColor(0xFF7C3AED.toInt())
+            bg.setColor(0xFF3F7D72.toInt())
             t.background = bg
         }
         t.setOnClickListener { onClick() }
@@ -748,7 +752,7 @@ class StudyAccessibilityService : AccessibilityService() {
         card.setPadding(dp(20), dp(18), dp(16), dp(12))
         val bg = GradientDrawable()
         bg.cornerRadius = dp(26).toFloat()
-        bg.setColor(0xF2140F2B.toInt())
+        bg.setColor(0xF20F1C1A.toInt())
         bg.setStroke(dp(1), 0x33FFFFFF)
         card.background = bg
 
@@ -758,7 +762,7 @@ class StudyAccessibilityService : AccessibilityService() {
         val dot = View(this)
         val dotBg = GradientDrawable()
         dotBg.shape = GradientDrawable.OVAL
-        dotBg.setColor(0xFFFF4D8D.toInt())
+        dotBg.setColor(0xFFE3968B.toInt())
         dot.background = dotBg
         head.addView(dot, LinearLayout.LayoutParams(dp(10), dp(10)))
         val title = TextView(this)

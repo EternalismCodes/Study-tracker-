@@ -31,6 +31,7 @@
 
     <application
         android:name=".StudyApp"
+        android:enableOnBackInvokedCallback="true"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -38,6 +39,7 @@
         android:theme="@style/Theme.StudyStreak">
 
         <activity
+            android:windowSoftInputMode="adjustResize"
             android:name=".MainActivity"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">

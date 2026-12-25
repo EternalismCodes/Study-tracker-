@@ -10,13 +10,13 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,15 +27,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Text
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -43,99 +48,174 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
+/**
+ * Calm palette that follows the phone's light or dark setting. The first group are accents (icons, buttons,
+ * bars); the second are quiet surface tints that always read well under [Ink].
+ */
 object C {
-    val Purple = Color(0xFF7C3AED)
-    val Pink = Color(0xFFFF4D8D)
-    val Yellow = Color(0xFFFFD23F)
-    val Mint = Color(0xFF2DE1C2)
-    val Orange = Color(0xFFFF8A3D)
-    val Blue = Color(0xFF3DA9FF)
-    val Ink = Color(0xFF1B1035)
-    val Cream = Color(0xFFFFF7E8)
-    val Soft = Color(0xFFEFE6FF)
+    var dark by mutableStateOf(false)
+    private fun pick(light: Long, night: Long) = Color(if (dark) night else light)
+
+    val Purple get() = pick(0xFF3F7D72, 0xFF85C9BA)   // primary: deep teal
+    val Pink get() = pick(0xFFC4675B, 0xFFE8A097)     // soft coral
+    val Mint get() = pick(0xFF5C9C78, 0xFF93CCA9)     // sage
+    val Orange get() = pick(0xFFC9844A, 0xFFE9B684)   // apricot
+    val Blue get() = pick(0xFF5E86A8, 0xFF9BBEDA)
+    val OnAccent get() = pick(0xFFFFFFFF, 0xFF0E1615)
+
+    val Ink get() = pick(0xFF23302E, 0xFFE4ECE9)
+    val Muted get() = pick(0xFF65726F, 0xFF97A5A2)
+    val Cream get() = pick(0xFFF3F1EB, 0xFF0F1514)    // page
+    val Card get() = pick(0xFFFDFBF7, 0xFF18201F)
+    val Line get() = pick(0x12000000, 0x17FFFFFF)
+
+    val Yellow get() = pick(0xFFF5ECD9, 0xFF2C291F)   // sand tint
+    val Soft get() = pick(0xFFE4EFEB, 0xFF1D2D2A)     // teal tint
+    val Rose get() = pick(0xFFF6E4E0, 0xFF32231F)
+    val MintTint get() = pick(0xFFE3F0E6, 0xFF1D2E25)
+    val Lilac get() = pick(0xFFEBE8F2, 0xFF252433)
+    val Peach get() = pick(0xFFF7E9DC, 0xFF302619)
 }
+
+/** Corners whose curve eases into the straight edge instead of starting abruptly. */
+data class Squircle(val radius: Dp) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val w = size.width
+        val h = size.height
+        val p = minOf(with(density) { radius.toPx() } * 1.45f, w / 2f, h / 2f)
+        val k = p * 0.28f
+        val path = Path().apply {
+            moveTo(p, 0f)
+            lineTo(w - p, 0f)
+            cubicTo(w - k, 0f, w, k, w, p)
+            lineTo(w, h - p)
+            cubicTo(w, h - k, w - k, h, w - p, h)
+            lineTo(p, h)
+            cubicTo(k, h, 0f, h - k, 0f, h - p)
+            lineTo(0f, p)
+            cubicTo(0f, k, k, 0f, p, 0f)
+            close()
+        }
+        return Outline.Generic(path)
+    }
+}
+
+private val balanced = LineBreak(
+    strategy = LineBreak.Strategy.Balanced,
+    strictness = LineBreak.Strictness.Normal,
+    wordBreak = LineBreak.WordBreak.Default
+)
+
+private fun TextStyle.even() = copy(lineBreak = balanced)
 
 @Composable
 fun StudyTheme(content: @Composable () -> Unit) {
+    C.dark = isSystemInDarkTheme()
+    val scheme = if (C.dark) darkColorScheme() else lightColorScheme()
+    val base = Typography()
     MaterialTheme(
-        colorScheme = lightColorScheme(
-            primary = C.Purple,
-            onPrimary = Color.White,
-            secondary = C.Pink,
-            tertiary = C.Mint,
-            background = C.Cream,
-            surface = Color.White,
-            onBackground = C.Ink,
-            onSurface = C.Ink
+        colorScheme = scheme.copy(
+            primary = C.Purple, onPrimary = C.OnAccent, secondary = C.Pink, onSecondary = C.OnAccent,
+            secondaryContainer = C.Soft, onSecondaryContainer = C.Ink, tertiary = C.Mint,
+            background = C.Cream, onBackground = C.Ink, surface = C.Card, onSurface = C.Ink,
+            surfaceVariant = C.Soft, onSurfaceVariant = C.Muted, outline = C.Muted,
+            surfaceContainer = C.Card, surfaceContainerHigh = C.Card, surfaceContainerHighest = C.Soft
+        ),
+        typography = base.copy(
+            bodyLarge = base.bodyLarge.even(), bodyMedium = base.bodyMedium.even(),
+            headlineSmall = base.headlineSmall.even(), titleLarge = base.titleLarge.even()
+        ),
+        shapes = Shapes(
+            small = Squircle(12.dp), medium = Squircle(18.dp), large = Squircle(24.dp), extraLarge = Squircle(30.dp)
         ),
         content = content
     )
 }
 
-/** Chunky rounded card with a bold ink outline that squishes slightly when pressed. */
+/** Page or section heading; lines are balanced so no single word is left on the last one. */
+@Composable
+fun Title(text: String, size: TextUnit = 30.sp, color: Color = C.Ink, modifier: Modifier = Modifier) {
+    Text(
+        text, modifier = modifier, color = color, fontSize = size, lineHeight = size * 1.18f,
+        fontWeight = FontWeight.Bold, style = TextStyle(lineBreak = balanced, letterSpacing = (-0.3).sp)
+    )
+}
+
+/** A quiet card. Tappable ones dip under the finger and spring back, and can be released or re-pressed mid-way. */
 @Composable
 fun Pop(
     modifier: Modifier = Modifier,
-    color: Color = Color.White,
+    color: Color = C.Card,
     brush: Brush? = null,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(24.dp)
+    val shape = Squircle(24.dp)
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
-    val sc by animateFloatAsState(if (pressed) 0.96f else 1f, spring(dampingRatio = 0.5f, stiffness = 500f), label = "press")
+    val sc by animateFloatAsState(if (pressed) 0.975f else 1f, spring(dampingRatio = 0.7f, stiffness = 500f), label = "press")
     var m = modifier.graphicsLayer {
         scaleX = sc
         scaleY = sc
     }.clip(shape)
     m = if (brush != null) m.background(brush) else m.background(color)
-    m = m.border(BorderStroke(2.dp, C.Ink), shape)
+    m = m.border(1.dp, C.Line, shape)
     if (onClick != null) m = m.clickable(interactionSource = src, indication = null, onClick = onClick)
-    Column(m.padding(16.dp), content = content)
+    Column(m.padding(18.dp), content = content)
 }
 
-/** Slides and fades a card in; [index] staggers the entrance. */
+/** Fades a card up the first time it is shown; [index] staggers the entrance. Scrolling back does not replay it. */
 @Composable
 fun Modifier.appear(index: Int): Modifier {
-    val a = remember { Animatable(0f) }
+    var seen by rememberSaveable { mutableStateOf(false) }
+    val a = remember { Animatable(if (seen) 1f else 0f) }
     LaunchedEffect(Unit) {
-        delay((index.coerceAtMost(8) * 70).toLong())
-        a.animateTo(1f, tween(450, easing = FastOutSlowInEasing))
+        if (!seen) {
+            delay((index.coerceIn(0, 6) * 45).toLong())
+            a.animateTo(1f, spring(dampingRatio = 0.85f, stiffness = 220f))
+            seen = true
+        }
     }
     return this.graphicsLayer {
-        alpha = a.value
-        translationY = (1f - a.value) * 70f
+        alpha = a.value.coerceIn(0f, 1f)
+        translationY = (1f - a.value) * 36f
     }
 }
 
-/** Gives its content a gentle heartbeat. */
+/** A placeholder in the shape of what is coming, breathing softly until it arrives. */
+@Composable
+fun Skeleton(height: Dp, modifier: Modifier = Modifier.fillMaxWidth()) {
+    val t = rememberInfiniteTransition(label = "skeleton")
+    val a by t.animateFloat(
+        0.45f, 1f, infiniteRepeatable(tween(850, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "a"
+    )
+    Box(modifier.height(height).graphicsLayer { alpha = a }.clip(Squircle(20.dp)).background(C.Soft))
+}
+
+/** Lets its content settle in with one gentle spring. */
 @Composable
 fun Pulse(content: @Composable (Modifier) -> Unit) {
-    if (Focus.active()) { // hidden behind the focus screen; do not keep redrawing
-        content(Modifier)
-        return
-    }
-    val t = rememberInfiniteTransition(label = "pulse")
-    val s by t.animateFloat(
-        initialValue = 0.9f,
-        targetValue = 1.1f,
-        animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "pulseScale"
-    )
+    val s = remember { Animatable(0.8f) }
+    LaunchedEffect(Unit) { s.animateTo(1f, spring(dampingRatio = 0.4f, stiffness = 160f)) }
     content(Modifier.graphicsLayer {
-        scaleX = s
-        scaleY = s
+        scaleX = s.value
+        scaleY = s.value
     })
 }
 
@@ -147,50 +227,44 @@ fun Ic(v: ImageVector, tint: Color = C.Ink, size: Dp = 24.dp, modifier: Modifier
 @Composable
 fun AnimatedNumber(value: Int, fontSize: TextUnit, color: Color = C.Ink) {
     val v by animateIntAsState(value, tween(900), label = "number")
-    Text("$v", fontSize = fontSize, fontWeight = FontWeight.ExtraBold, color = color)
+    Text("$v", fontSize = fontSize, lineHeight = fontSize * 1.1f, fontWeight = FontWeight.Bold, color = color)
 }
 
-/**
- * The study meter: left = not study (pink), right = study (mint), yellow middle = undecided.
- * The marker glides to the score.
- */
+/** The study meter: left = not study, right = study. The marker glides to the score. */
 @Composable
-fun Meter(score: Int, modifier: Modifier = Modifier, showLabels: Boolean = true, barHeight: Dp = 14.dp) {
+fun Meter(score: Int, modifier: Modifier = Modifier, showLabels: Boolean = true, barHeight: Dp = 10.dp) {
     val pos by animateFloatAsState(
         score.coerceIn(0, 100) / 100f,
-        spring(dampingRatio = 0.55f, stiffness = 90f),
+        spring(dampingRatio = 0.7f, stiffness = 90f),
         label = "meter"
     )
+    val coral = C.Pink
+    val apricot = C.Orange
+    val sage = C.Mint
+    val knob = C.Card
+    val ink = C.Ink
     Column(modifier) {
-        Box(Modifier.fillMaxWidth().height(barHeight + 12.dp)) {
+        Box(Modifier.fillMaxWidth().height(barHeight + 10.dp)) {
             Canvas(Modifier.fillMaxSize()) {
                 val h = barHeight.toPx()
                 val top = (size.height - h) / 2
-                val corner = CornerRadius(h / 2, h / 2)
                 drawRoundRect(
-                    brush = Brush.horizontalGradient(listOf(C.Pink, C.Yellow, C.Mint)),
+                    brush = Brush.horizontalGradient(listOf(coral, apricot, sage)),
                     topLeft = Offset(0f, top),
                     size = Size(size.width, h),
-                    cornerRadius = corner
-                )
-                drawRoundRect(
-                    color = C.Ink,
-                    topLeft = Offset(0f, top),
-                    size = Size(size.width, h),
-                    cornerRadius = corner,
-                    style = Stroke(2.dp.toPx())
+                    cornerRadius = CornerRadius(h / 2, h / 2)
                 )
                 val r = h * 0.85f
                 val x = (size.width * pos).coerceIn(r, size.width - r)
-                drawCircle(Color.White, radius = r, center = Offset(x, size.height / 2))
-                drawCircle(C.Ink, radius = r, center = Offset(x, size.height / 2), style = Stroke(3.dp.toPx()))
+                drawCircle(knob, radius = r, center = Offset(x, size.height / 2))
+                drawCircle(ink, radius = r * 0.45f, center = Offset(x, size.height / 2))
             }
         }
         if (showLabels) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Not study", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                Text("$score% study", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
-                Text("Study", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("Not study", fontSize = 11.sp, color = C.Muted)
+                Text("$score% study", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("Study", fontSize = 11.sp, color = C.Muted)
             }
         }
     }

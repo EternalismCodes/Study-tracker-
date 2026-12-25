@@ -2,6 +2,7 @@ package com.eternal.studystreak
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -109,6 +110,7 @@ private fun Modifier.fullScreen(colors: List<Color>) = this
     .fillMaxSize()
     .background(Brush.verticalGradient(colors))
     .clickable(interactionSource = MutableInteractionSource(), indication = null) {}
+    .safeDrawingPadding()
 
 @Composable
 private fun FocusScreen(state: FocusState, second: Int) {
@@ -130,10 +132,10 @@ private fun FocusScreen(state: FocusState, second: Int) {
     // no looping animation here: a screen that redraws all session keeps the phone warm
     val progress = 1f - state.totalLeftSec / total.toFloat()
     val glow = 0.18f
-    val accent = if (state.work) Color(0xFFB18CFF) else Color(0xFF5EEAD4)
+    val accent = if (state.work) Color(0xFF8FD3C3) else Color(0xFFB9D99B)
 
     Column(
-        Modifier.fullScreen(listOf(Color(0xFF140F2B), Color(0xFF2B1659))).padding(24.dp),
+        Modifier.fullScreen(listOf(Color(0xFF0F1C1A), Color(0xFF1C3B35))).padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -148,10 +150,10 @@ private fun FocusScreen(state: FocusState, second: Int) {
                 val tl = Offset(w * 1.5f, w * 1.5f)
                 val sz = Size(size.width - w * 3, size.height - w * 3)
                 drawCircle(accent.copy(alpha = glow), radius = size.minDimension / 2)
-                drawCircle(Color(0xFF140F2B), radius = size.minDimension / 2 - w)
+                drawCircle(Color(0xFF0F1C1A), radius = size.minDimension / 2 - w)
                 drawArc(Color.White.copy(alpha = 0.10f), -90f, 360f, false, tl, sz, style = Stroke(w, cap = StrokeCap.Round))
                 drawArc(
-                    Brush.sweepGradient(listOf(accent, Color(0xFFFF4D8D), accent)), -90f, 360f * progress, false,
+                    Brush.sweepGradient(listOf(accent, Color(0xFFE3968B), accent)), -90f, 360f * progress, false,
                     tl, sz, style = Stroke(w, cap = StrokeCap.Round)
                 )
             }
@@ -175,7 +177,7 @@ private fun FocusScreen(state: FocusState, second: Int) {
                 Button(
                     onClick = { ctx.startActivity(intent) },
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF2B1659))
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF1C3B35))
                 ) { Text("Open $name", fontWeight = FontWeight.ExtraBold) }
                 Spacer(Modifier.height(6.dp))
             }
@@ -187,7 +189,7 @@ private fun FocusScreen(state: FocusState, second: Int) {
             wait < 0 -> TextButton(onClick = { quitAt = second }) { Text("Quit early", color = faint) }
             wait > 0 -> TextButton(onClick = { quitAt = -1 }) { Text("Think it over: $wait s. Tap to keep going", color = faint) }
             else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { Focus.quit(); quitAt = -1 }) { Text("Quit, lose ${Focus.quitCost()} XP", color = Color(0xFFFF8AB5)) }
+                TextButton(onClick = { Focus.quit(); quitAt = -1 }) { Text("Quit, lose ${Focus.quitCost()} XP", color = Color(0xFFF0A99F)) }
                 TextButton(onClick = { quitAt = -1 }) { Text("Keep going", color = Color.White) }
             }
         }
@@ -200,6 +202,7 @@ private fun RewardScreen() {
     val p = Store.prefs
     val xp = p.focusRewardXp
     val balance = Xp.balance()
+    val offer = remember { java.util.UUID.randomUUID().toString() }
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
     val pop by animateFloatAsState(
@@ -214,9 +217,9 @@ private fun RewardScreen() {
     }
     BackHandler { close() }
 
-    Box(Modifier.fullScreen(listOf(Color(0xFF7C3AED), Color(0xFFFF4D8D))), contentAlignment = Alignment.Center) {
+    Box(Modifier.fullScreen(listOf(Color(0xFF3F7D72), Color(0xFFE3968B))), contentAlignment = Alignment.Center) {
         if (xp > 0) Canvas(Modifier.fillMaxSize()) {
-            val colors = listOf(Color(0xFFFFD84D), Color(0xFF5EEAD4), Color.White, Color(0xFFFFA63D))
+            val colors = listOf(Color(0xFFFFD84D), Color(0xFFB9D99B), Color.White, Color(0xFFFFA63D))
             for (i in 0 until 60) {
                 val x = size.width * ((i * 37 % 101) / 101f)
                 val y = size.height * ((fall + i * 29 % 97 / 97f) % 1f)
@@ -238,9 +241,9 @@ private fun RewardScreen() {
             Spacer(Modifier.height(24.dp))
             Text("Your call. You have $balance XP.", color = Color.White)
             Spacer(Modifier.height(10.dp))
-            val white = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF2B1659))
+            val white = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF1C3B35))
             if (Xp.freeLeftSec() == 0 && balance >= Xp.cost(600)) {
-                Button(onClick = { Xp.buy(600); close() }, Modifier.fillMaxWidth(), colors = white) {
+                Button(onClick = { Xp.buy(600, offer); close() }, Modifier.fillMaxWidth(), colors = white) {
                     Text("Treat: 10 min entertainment (${Xp.cost(600)} XP)")
                 }
             }
@@ -286,7 +289,7 @@ fun FocusCard(tick: Long) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = { Focus.start(plan); FocusCamService.start(ctx) },
-                    colors = ButtonDefaults.buttonColors(containerColor = C.Purple, contentColor = Color.White)
+                    colors = ButtonDefaults.buttonColors(containerColor = C.Purple, contentColor = C.OnAccent)
                 ) { Text("Start") }
                 TextButton(onClick = { p.focusHiddenUntil = System.currentTimeMillis() + 3 * 3600_000L }) { Text("Not now") }
             }
@@ -324,13 +327,14 @@ fun WalletCard(tick: Long) {
     val balance = remember(tick) { Xp.balance() }
     val pass = remember(tick) { Store.prefs.passSec }
     val free = remember(tick) { Xp.freeLeftSec() }
+    val offer = remember(balance, pass) { java.util.UUID.randomUUID().toString() }
     Pop(Modifier.fillMaxWidth()) {
         Text("$balance XP", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = C.Ink)
         Text("1 XP per study minute, 2 after today's goal.", fontSize = 12.sp)
         if (pass > 0) Text("Bought time waiting: ${clock(pass)}", fontSize = 13.sp, fontWeight = FontWeight.Bold)
         if (free == 0) {
             Spacer(Modifier.height(6.dp))
-            OutlinedButton(onClick = { Xp.buy(600) }, enabled = balance >= Xp.cost(600)) {
+            OutlinedButton(onClick = { Xp.buy(600, offer); Store.bump() }, enabled = balance >= Xp.cost(600)) {
                 Text("Buy 10 min of entertainment for ${Xp.cost(600)} XP")
             }
         } else if (free != Int.MAX_VALUE) {

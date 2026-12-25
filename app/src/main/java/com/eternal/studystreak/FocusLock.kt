@@ -269,7 +269,7 @@ class FocusLock(
         t.typeface = Typeface.DEFAULT_BOLD
         t.gravity = Gravity.CENTER
         t.setTextColor(Color.WHITE)
-        t.setBackgroundColor(0xF7C2185B.toInt())
+        t.setBackgroundColor(0xF7A4544A.toInt())
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -315,8 +315,8 @@ class FocusLock(
         t.setPadding((18 * d).toInt(), (9 * d).toInt(), (18 * d).toInt(), (9 * d).toInt())
         val bg = GradientDrawable()
         bg.cornerRadius = 24 * d
-        bg.setColor(0xEE140F2B.toInt())
-        bg.setStroke((1 * d).toInt(), 0xFF8B5CF6.toInt())
+        bg.setColor(0xEE0F1C1A.toInt())
+        bg.setStroke((1 * d).toInt(), 0xFF5E9E92.toInt())
         t.background = bg
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,

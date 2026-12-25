@@ -37,7 +37,7 @@ class UltraOverlay(private val service: AccessibilityService) {
         val box = LinearLayout(service)
         box.orientation = LinearLayout.VERTICAL
         box.gravity = Gravity.CENTER
-        box.setBackgroundColor(0xF5140F2B.toInt())
+        box.setBackgroundColor(0xF50F1C1A.toInt())
         box.setPadding((28 * d).toInt(), (28 * d).toInt(), (28 * d).toInt(), (28 * d).toInt())
 
         fun text(s: String, size: Float) = TextView(service).apply {
@@ -54,7 +54,7 @@ class UltraOverlay(private val service: AccessibilityService) {
             text = label
             isAllCaps = false
             textSize = 16f
-            setTextColor(0xFF2B1659.toInt())
+            setTextColor(0xFF1C3B35.toInt())
             background = GradientDrawable().apply {
                 cornerRadius = 28 * d
                 setColor(Color.WHITE)

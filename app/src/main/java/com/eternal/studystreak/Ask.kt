@@ -78,6 +78,7 @@ object Ask {
 
     /** Records the answer, teaches the classifier and moves any time already booked for it. */
     fun answer(ctx: Context, q: Question, study: Boolean) {
+        pending.value = pending.value.filter { it.id != q.id }
         if (q.kind == "PDF") PdfIndex.setVerdict(q.shown, study) else Classifier.learn(q.learn, study)
         val want = if (study) "STUDY" else "NOT_STUDY"
         val db = Store.db
@@ -88,7 +89,6 @@ object Ask {
                 }
             }
         }
-        pending.value = pending.value.filter { it.id != q.id }
         try {
             ctx.getSystemService(NotificationManager::class.java).cancel(2000 + (q.id % 1000))
         } catch (e: Exception) {

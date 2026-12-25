@@ -1,5 +1,6 @@
 package com.eternal.studystreak
 
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -91,8 +92,9 @@ fun BadgeCelebration(days: Int, onDone: () -> Unit) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0xFF2A1458), Color(0xFF7C3AED), Color(0xFFEC4899))))
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { },
+            .background(Brush.verticalGradient(listOf(Color(0xFF11302B), Color(0xFF3F7D72), Color(0xFFB9906E))))
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
+            .safeDrawingPadding(),
         contentAlignment = Alignment.Center
     ) {
         Canvas(Modifier.fillMaxSize()) {
@@ -137,7 +139,7 @@ fun BadgeCelebration(days: Int, onDone: () -> Unit) {
                     .background(Brush.linearGradient(listOf(Color(0xFFFFE066), C.Orange, C.Pink)))
                     .padding(10.dp)
                     .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(Color(0xFFFF8A3D), Color(0xFFE11D74)))),
+                    .background(Brush.linearGradient(listOf(Color(0xFFD99A62), Color(0xFFC4675B)))),
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -164,7 +166,7 @@ fun BadgeCelebration(days: Int, onDone: () -> Unit) {
                 Spacer(Modifier.height(28.dp))
                 Button(
                     onClick = onDone,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF7C3AED))
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF3F7D72))
                 ) { Text("Keep going", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp) }
             }
         }

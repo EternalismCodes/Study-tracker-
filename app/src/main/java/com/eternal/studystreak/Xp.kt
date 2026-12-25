@@ -21,14 +21,21 @@ object Xp {
 
     fun cost(sec: Int): Int = (sec + 59) / 60 * PER_PAID_MIN
 
-    /** Buys entertainment time, usable once the free limit is gone. */
+    private val paid = HashSet<String>()
+
+    /**
+     * Buys entertainment time, usable once the free limit is gone. [key] names one offer on screen, so a
+     * double tap on the same button is charged once.
+     */
     @Synchronized
-    fun buy(sec: Int): Boolean {
+    fun buy(sec: Int, key: String? = null): Boolean {
+        if (key != null && key in paid) return true
         val price = cost(sec)
         if (sec <= 0 || price > balance()) return false
         val p = Store.prefs
         p.xpSpent = p.xpSpent + price
         p.passSec = p.passSec + sec
+        if (key != null) paid.add(key)
         return true
     }
 
