@@ -39,7 +39,6 @@
         android:theme="@style/Theme.StudyStreak">
 
         <activity
-            android:windowSoftInputMode="adjustResize"
             android:name=".MainActivity"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">
