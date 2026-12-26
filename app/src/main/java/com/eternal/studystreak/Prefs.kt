@@ -176,6 +176,9 @@ class Prefs(c: Context) {
     var quizDoneFor: Long
         get() = sp.getLong("quizDoneFor", -1L)
         set(v) = edit { putLong("quizDoneFor", v) }
+    var glass: Boolean
+        get() = sp.getBoolean("glass", false)
+        set(v) = edit { putBoolean("glass", v) }
     var themeMode: Int
         get() = sp.getInt("themeMode", 0)
         set(v) = edit { putInt("themeMode", v) }

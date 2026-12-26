@@ -45,7 +45,7 @@ object Ai {
         val c = URL(url).openConnection() as HttpURLConnection
         c.requestMethod = "POST"
         c.connectTimeout = 7000
-        c.readTimeout = 60000
+        c.readTimeout = 90000
         c.doOutput = true
         c.setRequestProperty("content-type", "application/json")
         for ((k, v) in headers) c.setRequestProperty(k, v)
@@ -72,14 +72,14 @@ object Ai {
     }
 
     /** Sends one user message; returns (model text or null, diagnostic). */
-    private fun ask(user: String, system: String = SYSTEM): Pair<String?, String> {
+    private fun ask(user: String, system: String = SYSTEM, maxTokens: Int = 900): Pair<String?, String> {
         val p = Store.prefs
         try {
             val openai = p.llmProvider == "openai" || (p.llmBase.isNotBlank() && !p.llmBase.contains("anthropic.com"))
             val resp: Pair<Int, String> = if (openai) {
                 val body = JSONObject()
                     .put("model", p.llmModel.trim())
-                    .put("max_tokens", 900)
+                    .put("max_tokens", maxTokens)
                     .put("temperature", 0)
                     .put(
                         "messages",
@@ -95,7 +95,7 @@ object Ai {
             } else {
                 val body = JSONObject()
                     .put("model", p.llmModel.trim())
-                    .put("max_tokens", 900)
+                    .put("max_tokens", maxTokens)
                     .put("system", system)
                     .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", user)))
                 post(
@@ -245,6 +245,44 @@ object Ai {
         if (conf !in 0..100) return Pair(null, "confidence out of range")
         return Pair(Pair(id, conf), "")
     }
+
+    private const val BATCH_SYSTEM =
+        "You match study material to NCERT chapters. Reply with ONLY one JSON object, no other text, in exactly this shape: " +
+            "{\"matches\":[{\"item\":<item number>,\"chapter_id\":<number from the chapter list, or -1 if none fits>," +
+            "\"confidence\":<integer 0-100>}]}. Give one entry for every item. Choose a chapter only if the item is clearly about it."
+
+    /** Item index to (chapter id or -1, confidence), or null with the reason the request failed. */
+    suspend fun chooseChapters(cls: Int, items: List<String>, list: List<Chapter>): Pair<Map<Int, Pair<Int, Int>>?, String> =
+        withContext(Dispatchers.IO) {
+            val chapters = list.mapIndexed { i, c -> "${i + 1}|${c.subject}|${c.name}" }.joinToString("\n")
+            val numbered = items.mapIndexed { i, t -> "${i + 1}. " + clean(t) }.joinToString("\n")
+            val msg = "Class: $cls\nChapters (id|subject|name):\n$chapters\n\nItems:\n$numbered"
+            var error = ""
+            for (attempt in 0..1) {
+                // room for models that think before they answer
+                val (reply, why) = ask(msg, BATCH_SYSTEM, 6000)
+                if (reply == null) {
+                    error = why
+                    continue
+                }
+                try {
+                    val a = JSONObject(reply.substring(reply.indexOf('{'), reply.lastIndexOf('}') + 1)).getJSONArray("matches")
+                    val out = HashMap<Int, Pair<Int, Int>>()
+                    for (i in 0 until a.length()) {
+                        val o = a.getJSONObject(i)
+                        val item = o.optInt("item", 0) - 1
+                        val id = o.optInt("chapter_id", Int.MIN_VALUE)
+                        val conf = o.optInt("confidence", -1)
+                        if (item in items.indices && (id == -1 || id in 1..list.size) && conf in 0..100) out[item] = id to conf
+                    }
+                    if (out.isNotEmpty()) return@withContext out to ""
+                    error = "the reply had no usable entries"
+                } catch (e: Exception) {
+                    error = "the reply was not the requested JSON (try another model)"
+                }
+            }
+            null to error
+        }
 
     private const val QUIZ_SYSTEM =
         "You write short school quizzes. Reply with ONLY one JSON object and nothing else, in exactly this shape: " +

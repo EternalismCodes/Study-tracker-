@@ -93,8 +93,17 @@ object C {
     var mode by mutableIntStateOf(-1)
     var accent by mutableIntStateOf(-1)
 
+    /** Experimental: see-through cards over a softly coloured backdrop. */
+    var glass by mutableStateOf(false)
+
+    fun frost(on: Boolean) {
+        glass = on
+        Store.prefs.glass = on
+    }
+
     fun load() {
         if (mode < 0) {
+            glass = Store.prefs.glass
             mode = Store.prefs.themeMode
             accent = Store.prefs.accent.coerceIn(0, PALETTES.lastIndex)
         }
@@ -120,15 +129,18 @@ object C {
     val Ink get() = pick(0xFF23302E, 0xFFE4ECE9)
     val Muted get() = pick(0xFF65726F, 0xFF97A5A2)
     val Cream get() = pick(theme.page, theme.pageDark)
-    val Card get() = pick(theme.card, theme.cardDark)
+    /** Always opaque: dialogs and menus must stay readable over anything. */
+    val Solid get() = pick(theme.card, theme.cardDark)
+    val Card get() = if (glass) Color.White.copy(alpha = if (dark) 0.07f else 0.46f) else Solid
+    private fun tint(light: Long, night: Long) = pick(light, night).let { if (glass) it.copy(alpha = 0.6f) else it }
     val Line get() = pick(0x12000000, 0x17FFFFFF)
 
-    val Yellow get() = pick(0xFFF5ECD9, 0xFF2C291F)   // sand tint
-    val Soft get() = pick(theme.soft, theme.softDark)
-    val Rose get() = pick(0xFFF6E4E0, 0xFF32231F)
-    val MintTint get() = pick(0xFFE3F0E6, 0xFF1D2E25)
-    val Lilac get() = pick(0xFFEBE8F2, 0xFF252433)
-    val Peach get() = pick(0xFFF7E9DC, 0xFF302619)
+    val Yellow get() = tint(0xFFF5ECD9, 0xFF2C291F)   // sand tint
+    val Soft get() = tint(theme.soft, theme.softDark)
+    val Rose get() = tint(0xFFF6E4E0, 0xFF32231F)
+    val MintTint get() = tint(0xFFE3F0E6, 0xFF1D2E25)
+    val Lilac get() = tint(0xFFEBE8F2, 0xFF252433)
+    val Peach get() = tint(0xFFF7E9DC, 0xFF302619)
 }
 
 /** Corners whose curve eases into the straight edge instead of starting abruptly. */
@@ -182,9 +194,9 @@ fun StudyTheme(content: @Composable () -> Unit) {
         colorScheme = scheme.copy(
             primary = C.Purple, onPrimary = C.OnAccent, secondary = C.Pink, onSecondary = C.OnAccent,
             secondaryContainer = C.Soft, onSecondaryContainer = C.Ink, tertiary = C.Mint,
-            background = C.Cream, onBackground = C.Ink, surface = C.Card, onSurface = C.Ink,
-            surfaceVariant = C.Soft, onSurfaceVariant = C.Muted, outline = C.Muted,
-            surfaceContainer = C.Card, surfaceContainerHigh = C.Card, surfaceContainerHighest = C.Soft
+            background = C.Cream, onBackground = C.Ink, surface = C.Solid, onSurface = C.Ink,
+            surfaceVariant = if (C.glass) C.Solid else C.Soft, onSurfaceVariant = C.Muted, outline = C.Muted,
+            surfaceContainer = C.Solid, surfaceContainerHigh = C.Solid, surfaceContainerHighest = C.Solid
         ),
         typography = base.copy(
             bodyLarge = base.bodyLarge.even(), bodyMedium = base.bodyMedium.even(),
@@ -201,6 +213,38 @@ fun Title(text: String, size: TextUnit = 30.sp, color: Color = C.Ink, modifier: 
         text, modifier = modifier, color = color, fontSize = size, lineHeight = size * 1.18f,
         fontWeight = FontWeight.Bold, style = TextStyle(lineBreak = balanced, letterSpacing = (-0.3).sp)
     )
+}
+
+fun glassRim(): Brush {
+    val bright = if (C.dark) 0.34f else 0.95f
+    return Brush.linearGradient(
+        listOf(Color.White.copy(alpha = bright), Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = bright * 0.55f))
+    )
+}
+
+/** The page behind the glass: still pools of colour, drawn once so it costs no battery. */
+@Composable
+fun Backdrop(modifier: Modifier = Modifier) {
+    val page = C.Cream
+    val glass = C.glass
+    val a = C.Purple
+    val b = C.Orange
+    val c = C.Blue
+    val d = C.Pink
+    val strength = if (C.dark) 0.42f else 0.55f
+    Canvas(modifier) {
+        drawRect(page)
+        if (!glass) return@Canvas
+        fun pool(color: Color, x: Float, y: Float, radius: Float) {
+            val at = Offset(size.width * x, size.height * y)
+            val r = size.width * radius
+            drawCircle(Brush.radialGradient(listOf(color.copy(alpha = strength), Color.Transparent), at, r), r, at)
+        }
+        pool(a, 0.05f, 0.12f, 0.85f)
+        pool(b, 1.0f, 0.30f, 0.7f)
+        pool(c, 0.0f, 0.68f, 0.75f)
+        pool(d, 0.95f, 0.92f, 0.8f)
+    }
 }
 
 /** A quiet card. Tappable ones dip under the finger and spring back, and can be released or re-pressed mid-way. */
@@ -220,8 +264,13 @@ fun Pop(
         scaleX = sc
         scaleY = sc
     }.clip(shape)
-    m = if (brush != null) m.background(brush) else m.background(color)
-    m = m.border(1.dp, C.Line, shape)
+    m = if (brush != null) m.background(brush, alpha = if (C.glass) 0.82f else 1f) else m.background(color)
+    m = if (C.glass) {
+        // light catching the top of the pane and a bright rim that fades towards the bottom
+        val shine = if (C.dark) 0.10f else 0.45f
+        m.background(Brush.verticalGradient(0f to Color.White.copy(alpha = shine), 0.35f to Color.Transparent))
+            .border(1.2.dp, glassRim(), shape)
+    } else m.border(1.dp, C.Line, shape)
     if (onClick != null) m = m.clickable(interactionSource = src, indication = null, onClick = onClick)
     Column(m.padding(18.dp), content = content)
 }
@@ -287,7 +336,7 @@ fun Meter(score: Int, modifier: Modifier = Modifier, showLabels: Boolean = true,
     val coral = C.Pink
     val apricot = C.Orange
     val sage = C.Mint
-    val knob = C.Card
+    val knob = C.Solid
     val ink = C.Ink
     Column(modifier) {
         Box(Modifier.fillMaxWidth().height(barHeight + 10.dp)) {

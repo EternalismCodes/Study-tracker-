@@ -100,7 +100,9 @@ fun Root() {
         val m = MILESTONES.lastOrNull { st.streak >= it }
         if (m != null && m > Store.prefs.badgeShown) show = m
     }
-    Box(Modifier.fillMaxSize().background(C.Cream).imePadding()) {
+    Box(Modifier.fillMaxSize()) {
+        Backdrop(Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().imePadding()) {
         RootContent()
         FocusHost()
         AutoFocusPrompt(resumeCounter.intValue)
@@ -109,6 +111,7 @@ fun Root() {
                 Store.prefs.badgeShown = d
                 show = null
             }
+        }
         }
     }
 }

@@ -188,7 +188,11 @@ object Chapters {
                     continue
                 }
                 aiCount++
-                runAi(job)
+                try {
+                    runAi(job)
+                } catch (e: Exception) {
+                    pending.remove(job.key)
+                }
                 delay(700)
             }
         }
@@ -199,6 +203,10 @@ object Chapters {
         if (list.isEmpty()) return
         val r = Ai.chooseChapter(job.cls, job.text.take(500), list)
         val prior = tags[job.key]
+        if (prior?.src == "you" || prior?.src == "skip") {
+            pending.remove(job.key)
+            return
+        }
         if (r == null) {
             // call failed or the reply was rejected: say so, and allow a retry
             status.value = "AI could not place \"${job.text.take(30)}\": no valid reply from the provider. Check the AI test in Settings."
@@ -269,6 +277,10 @@ object Chapters {
         val key = keyOf(name)
         if (key.length < 3) return
         val have = tags[key]
+        if (have?.src == "skip") {
+            setNow(null)
+            return
+        }
         if (have != null && have.matched) {
             setNow(have)
             return
@@ -323,6 +335,7 @@ object Chapters {
         val key = keyOf(name)
         if (key.length < 4) return
         ensureLoaded()
+        if (tags[key]?.src == "you" || tags[key]?.src == "skip") return
         fromCode(name)?.let { put(key, it); return }
         val cls = Store.prefs.myClass
         val full = "$name ${text.take(600)}"
@@ -343,32 +356,98 @@ object Chapters {
         Store.bump()
     }
 
-    /** "Match with AI" button: sends every study item that has no chapter yet. */
-    fun analyzeAll(): Int {
+    /** Study time that has no chapter, longest first. [tried] is set once AI has said none fits. */
+    data class Unmatched(val label: String, val channel: String, val min: Int, val tried: Boolean)
+
+    val matching = MutableStateFlow(false)
+
+    fun unmatched(): List<Unmatched> {
+        ensureLoaded()
+        class Acc(val label: String, val channel: String, var ms: Long = 0L)
+        val out = LinkedHashMap<String, Acc>()
+        for (s in Store.db.segs(LocalDate.now().minusDays(120).toString())) {
+            if (s.mode == "App" || s.mode == "Book") continue
+            val k = keyOf(s.label)
+            if (k.isBlank() || tags[k]?.src == "skip" || find(s.label)?.matched == true) continue
+            out.getOrPut(k) { Acc(s.label, s.channel) }.ms += s.end - s.start
+        }
+        return out.entries.sortedByDescending { it.value.ms }.map { (k, a) ->
+            Unmatched(a.label, a.channel, (a.ms / 60_000L).toInt(), tags[k]?.src == "none")
+        }
+    }
+
+    /** The user's own choice; null means "this belongs to no chapter". It is never overwritten. */
+    fun assign(label: String, chapter: Chapter?) {
+        ensureLoaded()
+        put(
+            keyOf(label),
+            if (chapter == null) ChapTag(Store.prefs.myClass, "", "", 100, "skip")
+            else ChapTag(chapter.cls, chapter.subject, chapter.name, 100, "you")
+        )
+    }
+
+    /** "Match with AI": goes through everything unmatched, a few items per request, and says how it went. */
+    fun analyzeAll() {
         ensureLoaded()
         if (!aiReady()) {
             status.value = "Set your class, turn AI on and add an API key in Settings first."
-            return 0
+            return
         }
-        val from = LocalDate.now().minusDays(120).toString()
-        val labels = LinkedHashMap<String, String>()
-        for (s in Store.db.segs(from).asReversed()) {
-            if (s.mode == "App") continue
-            val k = keyOf(s.label)
-            if (k.length < 4 || labels.containsKey(k)) continue
-            val t = tags[k]
-            if (t != null && t.matched) continue
-            labels[k] = s.label
-            if (labels.size >= 40) break
+        if (!matching.compareAndSet(false, true)) return
+        Store.scope.launch {
+            try {
+                matchAll()
+            } catch (e: Exception) {
+                status.value = "Matching stopped: ${e.message ?: "unknown error"}"
+            } finally {
+                matching.value = false
+                Store.bump()
+            }
         }
+    }
+
+    private suspend fun matchAll() {
         val cls = Store.prefs.myClass
-        var sent = 0
-        for ((k, l) in labels) {
-            if (queue.trySend(Job(k, l, cls)).isSuccess) sent++
+        val list = Ncert.forClass(cls)
+        var matched = 0
+        // file names and titles that name their chapter need no AI
+        val rest = unmatched().take(60).filter { u ->
+            val tag = fromCode(u.label) ?: local("${u.label} ${u.channel}", cls).first
+            if (tag != null) {
+                put(keyOf(u.label), tag)
+                matched++
+            }
+            tag == null
         }
-        if (sent > 0) startWorker()
-        status.value = if (sent == 0) "Everything has been looked at already." else "Matching $sent item${if (sent == 1) "" else "s"} with AI..."
-        return sent
+        var none = 0
+        var done = 0
+        var answered = 0
+        for (batch in rest.chunked(8)) {
+            status.value = "Asking AI: $done of ${rest.size} done..."
+            val (answers, error) = Ai.chooseChapters(cls, batch.map { "${it.label} ${it.channel}".trim() }, list)
+            if (answers == null) {
+                status.value = "Stopped after $matched matched. The AI provider said: $error"
+                return
+            }
+            batch.forEachIndexed { i, u ->
+                val answer = answers[i] ?: return@forEachIndexed
+                answered++
+                val (id, conf) = answer
+                if (id >= 1 && conf >= 55) {
+                    val c = list[id - 1]
+                    put(keyOf(u.label), ChapTag(c.cls, c.subject, c.name, conf, "ai"))
+                    matched++
+                } else {
+                    put(keyOf(u.label), ChapTag(cls, "", "", conf, "none"))
+                    none++
+                }
+            }
+            done += batch.size
+        }
+        val unanswered = done - answered
+        status.value = "Matched $matched." +
+            (if (none > 0) " $none fit no Class $cls chapter; sort them yourself below." else "") +
+            (if (unanswered > 0) " $unanswered got no answer; press again." else "")
     }
 
     // ---------------------------------------------------------------- report
@@ -402,7 +481,7 @@ object Chapters {
                 }
                 if (s.day >= weekFrom) a.weekMs += len
                 taggedMs += len
-            } else if (s.mode != "App") {
+            } else if (s.mode != "App" && s.mode != "Book" && tags[keyOf(s.label)]?.src != "skip") {
                 untaggedMs += len
             }
             if (s.day >= monthFrom) {

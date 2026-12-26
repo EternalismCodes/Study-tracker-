@@ -1,5 +1,11 @@
 package com.eternal.studystreak
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.produceState
@@ -425,24 +431,71 @@ fun ChapterBlock(tick: Long) {
             }
         }
 
-        if (rep.untaggedMin > 0 || status.isNotBlank()) {
-            Pop(Modifier.fillMaxWidth().appear(5), color = C.Soft) {
-                if (rep.untaggedMin > 0) {
-                    Text(
-                        "${hm(rep.untaggedMin)} of study is not matched to a chapter yet (${hm(rep.taggedMin)} is).",
-                        fontSize = 13.sp, fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Button(
-                        onClick = { Chapters.analyzeAll() },
-                        colors = ButtonDefaults.buttonColors(containerColor = C.Purple, contentColor = C.OnAccent)
-                    ) { Text("Match with AI") }
-                }
-                if (status.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(status, fontSize = 12.sp, color = C.Purple, fontWeight = FontWeight.Bold)
+        if (rep.untaggedMin > 0 || status.isNotBlank()) UnmatchedCard(rep, status, tick)
+    }
+}
+
+@Composable
+private fun UnmatchedCard(rep: ChapterReport, status: String, tick: Long) {
+    val busy by Chapters.matching.collectAsState()
+    val items = remember(tick, rep) { Chapters.unmatched() }
+    var all by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf<Chapters.Unmatched?>(null) }
+
+    Pop(Modifier.fillMaxWidth().appear(5), color = C.Soft) {
+        if (rep.untaggedMin > 0) {
+            Text(
+                "${hm(rep.untaggedMin)} of study is not matched to a chapter yet (${hm(rep.taggedMin)} is).",
+                fontSize = 13.sp, fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = { Chapters.analyzeAll() }, enabled = !busy,
+                colors = ButtonDefaults.buttonColors(containerColor = C.Purple, contentColor = C.OnAccent)
+            ) { Text(if (busy) "Matching..." else "Match with AI") }
+        }
+        if (status.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(status, fontSize = 12.sp, color = C.Purple, fontWeight = FontWeight.Bold)
+        }
+        if (items.isNotEmpty() && Store.prefs.myClass != 0) {
+            Spacer(Modifier.height(8.dp))
+            Text("Tap one to pick its chapter yourself:", fontSize = 12.sp, color = C.Muted)
+            (if (all) items.take(40) else items.take(5)).forEach { u ->
+                Column(Modifier.fillMaxWidth().clickable { picking = u }.padding(vertical = 10.dp)) {
+                    Text(u.label, fontSize = 13.sp, maxLines = 2)
+                    Text("${hm(u.min)}" + if (u.tried) "  |  AI found no chapter" else "", fontSize = 11.sp, color = C.Muted)
                 }
             }
+            if (items.size > 5) TextButton(onClick = { all = !all }) { Text(if (all) "Show fewer" else "Show more (${items.size})") }
         }
+    }
+
+    picking?.let { u ->
+        val chapters = remember { Ncert.forClass(Store.prefs.myClass) }
+        var query by remember(u) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { picking = null },
+            title = { Text(u.label, fontSize = 15.sp, maxLines = 2) },
+            text = {
+                Column {
+                    OutlinedTextField(query, { query = it }, label = { Text("Search chapters") }, singleLine = true)
+                    Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                        chapters.filter { "${it.subject} ${it.name}".contains(query, ignoreCase = true) }.forEach { c ->
+                            Column(
+                                Modifier.fillMaxWidth()
+                                    .clickable { Chapters.assign(u.label, c); picking = null }
+                                    .padding(vertical = 10.dp)
+                            ) {
+                                Text(c.name, fontSize = 14.sp)
+                                Text(c.subject, fontSize = 11.sp, color = C.Muted)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { Chapters.assign(u.label, null); picking = null }) { Text("Not a chapter") } },
+            dismissButton = { TextButton(onClick = { picking = null }) { Text("Cancel") } }
+        )
     }
 }

@@ -83,6 +83,10 @@ fun AppearanceCard() {
         Toggle("Dark mode", if (C.mode == 0) "Following your phone for now." else "Set by you.", C.dark) {
             C.choose(newMode = if (it) 2 else 1)
         }
+        Spacer(Modifier.height(8.dp))
+        Toggle("Frosted glass (experimental)", "See-through cards over soft colour. Turn it off if text is hard to read.", C.glass) {
+            C.frost(it)
+        }
         if (C.mode != 0) TextButton(onClick = { C.choose(newMode = 0) }) { Text("Follow my phone instead") }
         Spacer(Modifier.height(8.dp))
         Text("Colour", fontWeight = FontWeight.Bold, fontSize = 14.sp)
