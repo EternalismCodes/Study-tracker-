@@ -1,5 +1,12 @@
 package com.eternal.studystreak
 
+import androidx.core.graphics.drawable.toBitmap
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.Image
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -123,7 +130,17 @@ private fun FocusScreen(state: FocusState, second: Int) {
     val total = remember(p.focusPlan) {
         p.focusPlan.split(",").sumOf { it.dropLast(1).toIntOrNull() ?: 0 } * 60
     }.coerceAtLeast(1)
-    val targets = remember { launchables(ctx) }
+    val targets = remember {
+        launchables(ctx).map { (name, intent) ->
+            val pkg = intent.component?.packageName ?: intent.`package`
+            val icon = try {
+                pkg?.let { ctx.packageManager.getApplicationIcon(it).toBitmap(96, 96).asImageBitmap() }
+            } catch (e: Exception) {
+                null
+            }
+            Triple(name, intent, icon)
+        }
+    }
     var quitAt by remember { mutableIntStateOf(-1) }
     var camera by remember { mutableStateOf(p.focusCamera) }
     BackHandler {}
@@ -140,43 +157,51 @@ private fun FocusScreen(state: FocusState, second: Int) {
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            val faint = Color(0xFF9DADA9)
+            val bright = Color(0xFFF1F6F4)
             Text(
                 if (state.work) "FOCUS" else "BREAK", color = accent,
                 fontWeight = FontWeight.Bold, fontSize = 14.sp, letterSpacing = 8.sp
             )
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(14.dp))
+            PlanBar(p.focusPlan, total - state.totalLeftSec, accent)
+            Spacer(Modifier.height(18.dp))
             Chronometer(
                 fraction = state.totalLeftSec / total.toFloat(),
                 readout = clock(state.phaseLeftSec), caption = "${clock(state.totalLeftSec)} in total", accent = accent
             )
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(18.dp))
             Text(
                 if (state.work) "Paused here. It runs while you study." else "Stretch, drink water, look far away.",
-                color = Color(0xFFE8EFEC), fontWeight = FontWeight.Bold, fontSize = 15.sp
+                color = bright, fontWeight = FontWeight.Bold, fontSize = 16.sp, textAlign = TextAlign.Center
             )
-            val faint = Color(0xFF9DADA9)
-            if (!state.work) {
-                val tip = remember(state.totalLeftSec / 600) { Tips.at(state.totalLeftSec / 600) }
-                Spacer(Modifier.height(6.dp))
-                Text(tip, color = faint, fontSize = 13.sp)
-            }
+            Spacer(Modifier.height(4.dp))
             if (state.work) {
                 Text(
                     "${clock(p.focusPickLeft)} left to choose  |  after 90 s away, 1 XP per min",
-                    color = faint, fontSize = 12.sp
+                    color = faint, fontSize = 12.sp, textAlign = TextAlign.Center
                 )
-                Spacer(Modifier.height(16.dp))
-                targets.forEach { (name, intent) ->
-                    Button(
-                        onClick = { ctx.startActivity(intent) },
-                        modifier = Modifier.fillMaxWidth().height(54.dp),
-                        shape = Squircle(18.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF222E2D), contentColor = Color(0xFFF1F6F4))
-                    ) { Text("Open $name", fontWeight = FontWeight.Bold) }
-                    Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(20.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    targets.take(4).forEach { (name, intent, icon) ->
+                        Column(
+                            Modifier.weight(1f).clip(Squircle(20.dp)).background(Color(0xFF1F2A29))
+                                .clickable { ctx.startActivity(intent) }.padding(vertical = 14.dp, horizontal = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            if (icon != null) Image(icon, contentDescription = null, modifier = Modifier.size(40.dp))
+                            Spacer(Modifier.height(6.dp))
+                            Text(name, color = bright, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 }
+            } else {
+                val tip = remember(state.totalLeftSec / 600) { Tips.at(state.totalLeftSec / 600) }
+                Text(tip, color = faint, fontSize = 13.sp)
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(14.dp))
+            NoteButton()
+            Spacer(Modifier.height(10.dp))
             // ten seconds is enough to let a passing urge go by
             val wait = if (quitAt < 0) -1 else (quitAt + 10 - second).coerceAtLeast(0)
             when {
@@ -186,6 +211,27 @@ private fun FocusScreen(state: FocusState, second: Int) {
                     TextButton(onClick = { Focus.quit(); quitAt = -1 }) { Text("Quit, lose ${Focus.quitCost()} XP", color = Color(0xFFF0A99F)) }
                     TextButton(onClick = { quitAt = -1 }) { Text("Keep going", color = Color.White) }
                 }
+            }
+        }
+    }
+}
+
+/** The whole session at a glance: one segment per study or break block, filling as it goes. */
+@Composable
+private fun PlanBar(plan: String, doneSec: Int, accent: Color) {
+    val phases = remember(plan) {
+        plan.split(",").mapNotNull { part -> part.dropLast(1).toIntOrNull()?.let { part.endsWith("w") to it * 60 } }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        var before = 0
+        phases.forEach { (work, sec) ->
+            val filled = ((doneSec - before) / sec.toFloat()).coerceIn(0f, 1f)
+            before += sec
+            Box(
+                Modifier.weight(sec.toFloat()).height(if (work) 8.dp else 4.dp).align(Alignment.CenterVertically)
+                    .clip(Squircle(4.dp)).background(Color(0xFF2A3736))
+            ) {
+                Box(Modifier.fillMaxWidth(filled).fillMaxHeight().background(accent))
             }
         }
     }

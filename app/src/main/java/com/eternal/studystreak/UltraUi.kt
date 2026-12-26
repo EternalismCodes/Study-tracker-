@@ -1,5 +1,7 @@
 package com.eternal.studystreak
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -97,6 +99,10 @@ fun PaperScreen(state: FocusState, second: Int) {
     val ctx = LocalContext.current
     val version by Ultra.version.collectAsState()
     var quitting by remember { mutableStateOf(false) }
+    var writing by remember { mutableStateOf(false) }
+    val total = remember(Store.prefs.focusPlan) {
+        Store.prefs.focusPlan.split(",").sumOf { it.dropLast(1).toIntOrNull() ?: 0 } * 60
+    }.coerceAtLeast(1)
     BackHandler {}
     DisposableEffect(Unit) {
         val window = (ctx as? android.app.Activity)?.window
@@ -107,13 +113,13 @@ fun PaperScreen(state: FocusState, second: Int) {
     val phase = remember(version, second) { Ultra.phase }
     // the screen is only a status display here, so it dims to save heat and battery; a tap brightens it
     var touched by remember { mutableIntStateOf(0) }
-    LaunchedEffect(touched, phase) {
+    LaunchedEffect(touched, phase, writing) {
         val window = (ctx as? android.app.Activity)?.window ?: return@LaunchedEffect
         fun brightness(value: Float) {
             window.attributes = window.attributes.apply { screenBrightness = value }
         }
         brightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
-        if (phase == UltraPhase.WATCHING) {
+        if (phase == UltraPhase.WATCHING && !writing) {
             delay(20_000)
             brightness(0.03f)
         }
@@ -130,12 +136,20 @@ fun PaperScreen(state: FocusState, second: Int) {
         Modifier.fillMaxSize().background(Color.Black)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { touched++ }
             .safeDrawingPadding()
+            .verticalScroll(rememberScrollState())
             .padding(28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Text(if (state.work) "PAPER BOOK FOCUS" else "BREAK", color = Color(0xFF8FD3C3), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-        Text("%d:%02d".format(state.phaseLeftSec / 60, state.phaseLeftSec % 60), color = Color.White, fontSize = 72.sp, fontWeight = FontWeight.Light)
+        Spacer(Modifier.height(16.dp))
+        Chronometer(
+            fraction = state.totalLeftSec / total.toFloat(),
+            readout = "%d:%02d".format(state.phaseLeftSec / 60, state.phaseLeftSec % 60),
+            caption = "%d:%02d in total".format(state.totalLeftSec / 60, state.totalLeftSec % 60),
+            accent = if (state.work) Color(0xFFE9A15B) else Color(0xFF7FCBB0)
+        )
+        Spacer(Modifier.height(16.dp))
         Text(
             when {
                 !state.work -> "Rest your eyes."
@@ -146,6 +160,7 @@ fun PaperScreen(state: FocusState, second: Int) {
             color = Color.White, textAlign = TextAlign.Center, fontWeight = FontWeight.Bold
         )
         Spacer(Modifier.height(16.dp))
+        NoteButton { writing = it }
         if (phase == UltraPhase.WATCHING) {
             TextButton(onClick = { Ultra.reset() }) { Text("I moved my book, learn again", color = Color.White.copy(alpha = 0.7f)) }
         }
