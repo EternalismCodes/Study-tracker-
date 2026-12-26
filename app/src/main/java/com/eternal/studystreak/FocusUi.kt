@@ -155,6 +155,11 @@ private fun FocusScreen(state: FocusState, second: Int) {
                 color = Color(0xFFE8EFEC), fontWeight = FontWeight.Bold, fontSize = 15.sp
             )
             val faint = Color(0xFF9DADA9)
+            if (!state.work) {
+                val tip = remember(state.totalLeftSec / 600) { Tips.at(state.totalLeftSec / 600) }
+                Spacer(Modifier.height(6.dp))
+                Text(tip, color = faint, fontSize = 13.sp)
+            }
             if (state.work) {
                 Text(
                     "${clock(p.focusPickLeft)} left to choose  |  after 90 s away, 1 XP per min",

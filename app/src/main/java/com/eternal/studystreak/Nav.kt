@@ -1,7 +1,15 @@
 package com.eternal.studystreak
 
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -127,6 +135,40 @@ private fun FloatingBar(tabs: List<Tab>, pager: PagerState, onSelect: (Int) -> U
                     }
                 }
             }
+        }
+    }
+}
+
+/** A page opened on top of the tabs. It slides in from the side and follows the back gesture out. */
+@Composable
+fun SubPage(open: Boolean, onClose: () -> Unit, content: @Composable () -> Unit) {
+    val back = remember { Animatable(0f) }
+    PredictiveBackHandler(enabled = open) { gesture ->
+        try {
+            gesture.collect { back.snapTo(it.progress) }
+            onClose()
+        } catch (e: CancellationException) {
+            back.animateTo(0f, spring(stiffness = 300f))
+            throw e
+        }
+    }
+    LaunchedEffect(open) { if (open) back.snapTo(0f) }
+    AnimatedVisibility(
+        visible = open,
+        enter = slideInHorizontally(spring(dampingRatio = 0.9f, stiffness = 300f)) { it } + fadeIn(),
+        exit = slideOutHorizontally(spring(stiffness = 300f)) { it } + fadeOut()
+    ) {
+        // the empty pointer input stops touches reaching the tabs underneath
+        Box(
+            Modifier.fillMaxSize().pointerInput(Unit) {}.graphicsLayer {
+                translationX = back.value * 90.dp.toPx()
+                val s = 1f - 0.06f * back.value
+                scaleX = s
+                scaleY = s
+            }
+        ) {
+            Backdrop(Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) { content() }
         }
     }
 }

@@ -1,5 +1,10 @@
 package com.eternal.studystreak
 
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
@@ -88,6 +93,7 @@ fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String
     }
     val asks by Ask.pending.collectAsState()
     var more by rememberSaveable { mutableStateOf(false) }
+    var taps by rememberSaveable { mutableIntStateOf(0) }
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -97,13 +103,19 @@ fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String
         item(key = "head") {
             Column(Modifier.appear(0)) {
                 Text(greeting(), fontSize = 14.sp, color = C.Muted)
-                Title(
-                    when {
-                        s.todayMin >= goal -> "Today is done."
-                        s.todayMin > 0 -> "${goal - s.todayMin} minutes to go."
-                        else -> "A fresh page."
-                    }, 26.sp
-                )
+                // the headline swaps between today's status and a study tip on each visit, or on tap
+                val turn = resumeCounter.intValue + taps
+                val line = if (turn % 2 == 0) Tips.at(turn / 2) else when {
+                    s.todayMin >= goal -> "Today is done."
+                    s.todayMin > 0 -> "${goal - s.todayMin} minutes to go."
+                    else -> "A fresh page."
+                }
+                Crossfade(
+                    line, Modifier.fillMaxWidth().clickable(
+                        interactionSource = remember { MutableInteractionSource() }, indication = null
+                    ) { taps++ },
+                    animationSpec = tween(400), label = "headline"
+                ) { Title(it, 26.sp) }
             }
         }
 

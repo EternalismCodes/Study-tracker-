@@ -1,5 +1,10 @@
 package com.eternal.studystreak
 
+import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
 import android.content.Context
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
@@ -354,7 +359,7 @@ private data class AppInfo(val pkg: String, val label: String, val icon: ImageBi
 private var appCache: List<AppInfo>? = null
 
 @Composable
-fun SourcesScreen(tick: Long) {
+fun SourcesScreen(tick: Long, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val loaded by produceState(appCache) {
@@ -427,7 +432,11 @@ fun SourcesScreen(tick: Long) {
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
-            Text("Sources", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = C.Ink)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = C.Ink) }
+                Spacer(Modifier.width(4.dp))
+                Text("Sources", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = C.Ink)
+            }
             Text("Every minute in a study app counts as studying.", fontSize = 13.sp)
         }
         if (loaded == null) {
@@ -687,7 +696,7 @@ private val AI_DESC = listOf(
 )
 
 @Composable
-fun SettingsScreen(resumes: Int) {
+fun SettingsScreen(resumes: Int, onSources: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val p = Store.prefs
@@ -757,8 +766,21 @@ fun SettingsScreen(resumes: Int) {
 
         }
 
-        item(key = "g2") { GroupHeader(Icons.Rounded.School, "Study", "Daily goal and subjects", open == 2) { open = if (open == 2) 0 else 2 } }
+        item(key = "g2") { GroupHeader(Icons.Rounded.School, "Study", "Goal, sources and subjects", open == 2) { open = if (open == 2) 0 else 2 } }
         if (open == 2) {
+        item {
+            Pop(Modifier.fillMaxWidth().appear(0), onClick = onSources) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Ic(Icons.Rounded.MenuBook, C.Purple, 24.dp)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Sources", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("Study apps and PDFs", fontSize = 12.sp, color = C.Muted)
+                    }
+                    Ic(Icons.Rounded.ChevronRight, C.Muted, 24.dp)
+                }
+            }
+        }
         item {
             Pop(Modifier.fillMaxWidth().appear(0), color = C.Yellow) {
                 SectionTitle(Icons.Rounded.Timer, "Daily goal", C.Ink)

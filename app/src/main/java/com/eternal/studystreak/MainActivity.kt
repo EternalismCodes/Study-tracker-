@@ -21,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +30,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -75,7 +75,6 @@ private val TABS = listOf(
     Tab(Icons.Rounded.Home, "Home"),
     Tab(Icons.Rounded.History, "Activity"),
     Tab(Icons.Rounded.BarChart, "Insights"),
-    Tab(Icons.Rounded.MenuBook, "Sources"),
     Tab(Icons.Rounded.Settings, "Settings")
 )
 
@@ -121,6 +120,7 @@ private fun RootContent() {
     val ctx = LocalContext.current
     val pager = rememberPagerState { TABS.size }
     val scope = rememberCoroutineScope()
+    var sources by rememberSaveable { mutableStateOf(false) }
 
     PagedApp(TABS, pager) { page ->
         val tick by Store.changed.collectAsState()
@@ -142,8 +142,12 @@ private fun RootContent() {
             }
             1 -> ActivityScreen(tick)
             2 -> InsightsScreen(tick)
-            3 -> SourcesScreen(tick)
-            else -> SettingsScreen(resumes)
+            else -> SettingsScreen(resumes) { sources = true }
         }
+    }
+
+    SubPage(sources, onClose = { sources = false }) {
+        val tick by Store.changed.collectAsState()
+        SourcesScreen(tick) { sources = false }
     }
 }
