@@ -151,9 +151,7 @@ fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String
 
         // 2. the streak and what to revise
         item(key = "second") {
-            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StreakTile(s, Modifier.weight(1f).fillMaxHeight().appear(1))
-                Pop(Modifier.weight(1f).fillMaxHeight().appear(2), color = C.Lilac) {
+                Pop(Modifier.fillMaxWidth().appear(2), color = C.Lilac) {
                     Text("Revise", fontSize = 13.sp, color = C.Muted)
                     if (due.isEmpty()) {
                         Title("All clear", 24.sp)
@@ -166,7 +164,6 @@ fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String
                         due.take(2).forEach { Text(it.chapter, fontSize = 12.sp, maxLines = 2) }
                     }
                 }
-            }
         }
 
         // 3. the week
@@ -215,60 +212,38 @@ private fun Hero(s: Stats, goal: Int, onFix: () -> Unit) {
     val ctx = LocalContext.current
     val p = Store.prefs
     val prog by animateFloatAsState(
-        (s.todayMin / goal.toFloat()).coerceIn(0f, 1f), spring(dampingRatio = 0.9f, stiffness = 40f), label = "hero"
+        (s.todayMin / goal.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f), spring(stiffness = 40f), label = "hero"
     )
     val plan = focusChoice?.let { Focus.plan(it) } ?: Focus.plan()
-    val on = C.OnAccent
-    val deep = lerp(C.Purple, Color.Black, if (C.dark) 0.12f else 0.28f)
-    Pop(Modifier.fillMaxWidth().appear(0), brush = Brush.linearGradient(listOf(C.Purple, deep))) {
-        Text("Studied today", color = on.copy(alpha = 0.8f), fontSize = 14.sp)
-        Row(verticalAlignment = Alignment.Bottom) {
-            AnimatedNumber(s.todayMin, 104.sp, on)
-            Spacer(Modifier.width(8.dp))
-            Text("/ $goal min", color = on.copy(alpha = 0.8f), fontSize = 20.sp, modifier = Modifier.padding(bottom = 20.dp))
-        }
-        Box(Modifier.fillMaxWidth().height(14.dp).clip(Squircle(7.dp)).background(on.copy(alpha = 0.22f))) {
-            Box(Modifier.fillMaxWidth(prog.coerceAtLeast(0.02f)).height(14.dp).clip(Squircle(7.dp)).background(on))
-        }
-        Spacer(Modifier.height(18.dp))
-        val ready = p.advanced && Perms.accessibility(ctx) && p.trackingOn
-        Button(
-            onClick = {
-                if (ready) {
-                    Focus.start(plan)
-                    FocusCamService.start(ctx)
-                    Store.bump()
-                } else onFix()
-            },
-            modifier = Modifier.fillMaxWidth().height(58.dp),
-            shape = Squircle(20.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = on, contentColor = C.Purple)
-        ) {
-            Ic(Icons.Rounded.PlayCircle, C.Purple, 24.dp)
-            Spacer(Modifier.width(8.dp))
-            Text(if (ready) "Start focus, ${plan.totalMin} min" else "Set up focus sessions", fontSize = 17.sp, fontWeight = FontWeight.Bold)
-        }
-    }
-}
-
-@Composable
-private fun StreakTile(s: Stats, modifier: Modifier) {
-    Pop(modifier, color = C.Peach) {
-        Text("Streak", fontSize = 13.sp, color = C.Muted)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Pulse { m -> Ic(Icons.Rounded.LocalFireDepartment, C.Orange, 34.dp, m) }
-            Spacer(Modifier.width(4.dp))
-            AnimatedNumber(s.streak, 38.sp)
-        }
+    val ready = p.advanced && Perms.accessibility(ctx) && p.trackingOn
+    Column(Modifier.fillMaxWidth().appear(0), horizontalAlignment = Alignment.CenterHorizontally) {
+        Island(s.streak, prog)
+        Title(if (s.streak == 1) "1 day streak" else "${s.streak} day streak", 34.sp)
         Text(
             when {
-                s.todayState == DayState.COUNTED -> "Today counts."
+                s.todayState == DayState.COUNTED -> "Today counts. Your island is safe."
                 s.todayState == DayState.SAVED -> "Saved. Tomorrow adds a day."
-                s.streak == 0 -> "Reach your goal to start one."
-                s.saveToday -> "Study today to save it."
-                else -> "Finish before midnight."
-            }, fontSize = 12.sp, color = C.Muted
+                s.saveToday -> "Study today to save your streak."
+                else -> "${s.todayMin} of $goal minutes today"
+            }, color = C.Muted, fontSize = 14.sp
         )
+        Spacer(Modifier.height(14.dp))
+        Pop(Modifier.fillMaxWidth(), color = C.Purple, onClick = {
+            if (ready) {
+                Focus.start(plan)
+                FocusCamService.start(ctx)
+                Store.bump()
+            } else onFix()
+        }) {
+            Row(Modifier.fillMaxWidth(), Arrangement.Center, Alignment.CenterVertically) {
+                Ic(Icons.Rounded.PlayCircle, C.OnAccent, 26.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (ready) "Start focus, ${plan.totalMin} min" else "Set up focus sessions",
+                    color = C.OnAccent, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold
+                )
+            }
+        }
     }
 }
 
