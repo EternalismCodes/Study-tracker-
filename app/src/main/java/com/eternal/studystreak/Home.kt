@@ -1,6 +1,5 @@
 package com.eternal.studystreak
 
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
@@ -82,10 +81,7 @@ private fun greeting(): String = when (LocalTime.now().hour) {
 }
 
 @Composable
-fun HomeScreen(
-    tick: Long, s: Stats, goal: Int, live: Live, missing: List<String>,
-    islandCovered: Boolean, onIsland: () -> Unit, onRevisit: () -> Unit, onFix: () -> Unit
-) {
+fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String>, onRevisit: () -> Unit, onFix: () -> Unit) {
     val p = Store.prefs
     val day = remember(tick) { LocalDate.now().toString() }
     val ytUsed = remember(tick) { Store.db.usage(day, "yt") / 60 }
@@ -149,24 +145,15 @@ fun HomeScreen(
         }
 
         // 1. the biggest thing: today, and the button that moves it
-        item(key = "hero") { Hero(tick, s, goal, !islandCovered, onIsland, onFix) }
-        item(key = "revisit") {
-            val spots = remember(tick) { Revisit.spots().size }
-            val doubts = remember(tick) { Revisit.doubts().size }
-            if (spots + doubts > 0) {
-                Pop(Modifier.fillMaxWidth(), onClick = onRevisit) {
-                    Text("Revisit", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    Text("$spots hard part${if (spots == 1) "" else "s"}  |  $doubts doubt${if (doubts == 1) "" else "s"}", fontSize = 13.sp)
-                }
-            }
-        }
-        item(key = "bet") { BetCard(tick) }
+        item(key = "hero") { Hero(s, goal, onFix) }
 
         items(asks.take(3), key = { it.id }) { q -> AskCard(q) }
 
         // 2. the streak and what to revise
         item(key = "second") {
-                Pop(Modifier.fillMaxWidth().appear(2), color = C.Lilac) {
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StreakTile(s, Modifier.weight(1f).fillMaxHeight().appear(1))
+                Pop(Modifier.weight(1f).fillMaxHeight().appear(2), color = C.Lilac) {
                     Text("Revise", fontSize = 13.sp, color = C.Muted)
                     if (due.isEmpty()) {
                         Title("All clear", 24.sp)
@@ -179,6 +166,7 @@ fun HomeScreen(
                         due.take(2).forEach { Text(it.chapter, fontSize = 12.sp, maxLines = 2) }
                     }
                 }
+            }
         }
 
         // 3. the week
@@ -196,6 +184,17 @@ fun HomeScreen(
         if (live.status == "studying" || live.status == "distracted") {
             item(key = "live") { LiveCard(live) }
         }
+        item(key = "revisit") {
+            val spots = remember(tick) { Revisit.spots().size }
+            val doubts = remember(tick) { Revisit.doubts().size }
+            if (spots + doubts > 0) {
+                Pop(Modifier.fillMaxWidth(), onClick = onRevisit) {
+                    Text("Revisit", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("$spots hard part${if (spots == 1) "" else "s"}  |  $doubts doubt${if (doubts == 1) "" else "s"}", fontSize = 13.sp)
+                }
+            }
+        }
+        item(key = "bet") { BetCard(tick) }
         if (wallet) item(key = "wallet") { WalletCard(tick) }
         if (LocalDate.now().dayOfWeek == DayOfWeek.SUNDAY) {
             item(key = "report") { WeeklyReportCard(tick) }
@@ -223,52 +222,64 @@ fun HomeScreen(
 }
 
 @Composable
-private fun Hero(tick: Long, s: Stats, goal: Int, shown: Boolean, onIsland: () -> Unit, onFix: () -> Unit) {
+private fun Hero(s: Stats, goal: Int, onFix: () -> Unit) {
     val ctx = LocalContext.current
     val p = Store.prefs
     val prog by animateFloatAsState(
-        (s.todayMin / goal.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f), spring(stiffness = 40f), label = "hero"
+        (s.todayMin / goal.toFloat()).coerceIn(0f, 1f), spring(dampingRatio = 0.9f, stiffness = 40f), label = "hero"
     )
     val plan = focusChoice?.let { Focus.plan(it) } ?: Focus.plan()
-    val ready = p.advanced && Perms.accessibility(ctx) && p.trackingOn
-    Column(Modifier.fillMaxWidth().appear(0), horizontalAlignment = Alignment.CenterHorizontally) {
-        val lands = rememberLands(tick)
-        val scene = remember(lands, s.streak) { IslandScene.build(lands, s.streak) }
-        Island3D(scene, Modifier.fillMaxWidth().aspectRatio(1.05f), live = shown && !Focus.active()) { onIsland() }
-        val sinking = lands.count { it.sinking }
-        if (sinking > 0) {
-            TextButton(onClick = onIsland) {
-                Text("$sinking chapter${if (sinking == 1) " is" else "s are"} sinking. See which.", fontWeight = FontWeight.Bold)
-            }
+    val on = C.OnAccent
+    val deep = lerp(C.Purple, Color.Black, if (C.dark) 0.12f else 0.28f)
+    Pop(Modifier.fillMaxWidth().appear(0), brush = Brush.linearGradient(listOf(C.Purple, deep))) {
+        Text("Studied today", color = on.copy(alpha = 0.8f), fontSize = 14.sp)
+        Row(verticalAlignment = Alignment.Bottom) {
+            AnimatedNumber(s.todayMin, 104.sp, on)
+            Spacer(Modifier.width(8.dp))
+            Text("/ $goal min", color = on.copy(alpha = 0.8f), fontSize = 20.sp, modifier = Modifier.padding(bottom = 20.dp))
         }
-        GoalBar(prog)
-        Spacer(Modifier.height(8.dp))
-        Title(if (s.streak == 1) "1 day streak" else "${s.streak} day streak", 34.sp)
+        Box(Modifier.fillMaxWidth().height(14.dp).clip(Squircle(7.dp)).background(on.copy(alpha = 0.22f))) {
+            Box(Modifier.fillMaxWidth(prog.coerceAtLeast(0.02f)).height(14.dp).clip(Squircle(7.dp)).background(on))
+        }
+        Spacer(Modifier.height(18.dp))
+        val ready = p.advanced && Perms.accessibility(ctx) && p.trackingOn
+        Button(
+            onClick = {
+                if (ready) {
+                    Focus.start(plan)
+                    FocusCamService.start(ctx)
+                    Store.bump()
+                } else onFix()
+            },
+            modifier = Modifier.fillMaxWidth().height(58.dp),
+            shape = Squircle(20.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = on, contentColor = C.Purple)
+        ) {
+            Ic(Icons.Rounded.PlayCircle, C.Purple, 24.dp)
+            Spacer(Modifier.width(8.dp))
+            Text(if (ready) "Start focus, ${plan.totalMin} min" else "Set up focus sessions", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun StreakTile(s: Stats, modifier: Modifier) {
+    Pop(modifier, color = C.Peach) {
+        Text("Streak", fontSize = 13.sp, color = C.Muted)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Pulse { m -> Ic(Icons.Rounded.LocalFireDepartment, C.Orange, 34.dp, m) }
+            Spacer(Modifier.width(4.dp))
+            AnimatedNumber(s.streak, 38.sp)
+        }
         Text(
             when {
-                s.todayState == DayState.COUNTED -> "Today counts. Your island is safe."
+                s.todayState == DayState.COUNTED -> "Today counts."
                 s.todayState == DayState.SAVED -> "Saved. Tomorrow adds a day."
-                s.saveToday -> "Study today to save your streak."
-                else -> "${s.todayMin} of $goal minutes today"
-            }, color = C.Muted, fontSize = 14.sp
+                s.streak == 0 -> "Reach your goal to start one."
+                s.saveToday -> "Study today to save it."
+                else -> "Finish before midnight."
+            }, fontSize = 12.sp, color = C.Muted
         )
-        Spacer(Modifier.height(14.dp))
-        Pop(Modifier.fillMaxWidth(), color = C.Purple, onClick = {
-            if (ready) {
-                Focus.start(plan)
-                FocusCamService.start(ctx)
-                Store.bump()
-            } else onFix()
-        }) {
-            Row(Modifier.fillMaxWidth(), Arrangement.Center, Alignment.CenterVertically) {
-                Ic(Icons.Rounded.PlayCircle, C.OnAccent, 26.dp)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    if (ready) "Start focus, ${plan.totalMin} min" else "Set up focus sessions",
-                    color = C.OnAccent, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold
-                )
-            }
-        }
     }
 }
 
@@ -379,13 +390,5 @@ private fun LiveCard(live: Live) {
                 if (chap.isNotBlank()) Text("Chapter: $chap", fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
-    }
-}
-
-/** Today's goal as a slim bar under the island. */
-@Composable
-private fun GoalBar(progress: Float) {
-    Box(Modifier.fillMaxWidth(0.6f).height(8.dp).clip(Squircle(4.dp)).background(C.Muted.copy(alpha = 0.25f))) {
-        Box(Modifier.fillMaxWidth(progress).height(8.dp).background(C.Purple))
     }
 }

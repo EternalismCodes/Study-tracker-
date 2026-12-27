@@ -77,11 +77,11 @@ data class Palette(
 )
 
 val PALETTES = listOf(
-    Palette("Nebula", 0xFF6C4CE0, 0xFFFFC857, 0xFFE9E4FF, 0xFF332B66, 0xFFF1EEFF, 0xFF14112E, 0xFFFFFFFF, 0xFF231F4A),
-    Palette("Lagoon", 0xFF087F8C, 0xFF5EEAD4, 0xFFD5F5F2, 0xFF153F4A, 0xFFEAFAF8, 0xFF071E28, 0xFFFFFFFF, 0xFF10303C),
-    Palette("Sakura", 0xFFC2367A, 0xFFFF9CC7, 0xFFFFE1EF, 0xFF4A2145, 0xFFFFF0F6, 0xFF23102A, 0xFFFFFFFF, 0xFF361B3D),
-    Palette("Ember", 0xFFC4491D, 0xFFFF9F6B, 0xFFFFE5D8, 0xFF4A2A22, 0xFFFFF2EC, 0xFF20110F, 0xFFFFFFFF, 0xFF331D1A),
-    Palette("Mono", 0xFF2F3142, 0xFFE4E6F5, 0xFFE8E9F0, 0xFF2A2C38, 0xFFF3F3F7, 0xFF050509, 0xFFFFFFFF, 0xFF16171F)
+    Palette("Forest", 0xFF3F7D72, 0xFF85C9BA, 0xFFE4EFEB, 0xFF1D2D2A, 0xFFF3F1EB, 0xFF0F1514, 0xFFFDFBF7, 0xFF18201F),
+    Palette("Ocean", 0xFF35699A, 0xFF93C1EA, 0xFFE2EDF7, 0xFF1C2937, 0xFFEFF2F5, 0xFF0D1319, 0xFFFBFDFF, 0xFF161E27),
+    Palette("Plum", 0xFF7A568F, 0xFFCBA9DE, 0xFFF0E7F4, 0xFF2B2233, 0xFFF4F0F3, 0xFF141017, 0xFFFEFBFD, 0xFF1E1922),
+    Palette("Clay", 0xFFA8593F, 0xFFEAAC93, 0xFFF6E7DF, 0xFF33241E, 0xFFF5F0EA, 0xFF16110F, 0xFFFFFBF7, 0xFF211B18),
+    Palette("Mono", 0xFF3D4448, 0xFFD3D9DC, 0xFFE9EAEB, 0xFF26292B, 0xFFF2F2F1, 0xFF000000, 0xFFFFFFFF, 0xFF111314)
 )
 
 /**
@@ -202,7 +202,7 @@ fun StudyTheme(content: @Composable () -> Unit) {
 fun Title(text: String, size: TextUnit = 30.sp, color: Color = C.Ink, modifier: Modifier = Modifier) {
     Text(
         text, modifier = modifier, color = color, fontSize = size, lineHeight = size * 1.18f,
-        fontWeight = FontWeight.ExtraBold, style = TextStyle(lineBreak = balanced, letterSpacing = (-0.3).sp)
+        fontWeight = FontWeight.Bold, style = TextStyle(lineBreak = balanced, letterSpacing = (-0.3).sp)
     )
 }
 
@@ -217,23 +217,22 @@ fun glassRim(): Brush {
 @Composable
 fun Backdrop(modifier: Modifier = Modifier) {
     val page = C.Cream
-    val glow = C.Purple
-    val dark = C.dark
-    val warm = C.Orange
-    val cool = C.Blue
+    val a = C.Purple
+    val b = C.Orange
+    val c = C.Blue
+    val d = C.Pink
+    val strength = if (C.dark) 0.42f else 0.55f
     Canvas(modifier) {
         drawRect(page)
-        val at = Offset(size.width / 2, size.height * 0.18f)
-        drawCircle(Brush.radialGradient(listOf(glow.copy(alpha = 0.28f), Color.Transparent), at, size.width), size.width, at)
-        val strength = if (dark) 0.16f else 0.24f
-        val left = Offset(0f, size.height * 0.58f)
-        drawCircle(Brush.radialGradient(listOf(warm.copy(alpha = strength), Color.Transparent), left, size.width * 0.9f), size.width * 0.9f, left)
-        val right = Offset(size.width, size.height * 0.86f)
-        drawCircle(Brush.radialGradient(listOf(cool.copy(alpha = strength), Color.Transparent), right, size.width * 0.9f), size.width * 0.9f, right)
-        if (dark) for (i in 0 until 70) drawCircle(
-            Color.White.copy(alpha = 0.15f + (i % 5) * 0.1f), 1f + i % 3,
-            Offset(size.width * ((i * 0.618034f) % 1f), size.height * ((i * 0.754877f) % 1f))
-        )
+        fun pool(color: Color, x: Float, y: Float, radius: Float) {
+            val at = Offset(size.width * x, size.height * y)
+            val r = size.width * radius
+            drawCircle(Brush.radialGradient(listOf(color.copy(alpha = strength), Color.Transparent), at, r), r, at)
+        }
+        pool(a, 0.05f, 0.12f, 0.85f)
+        pool(b, 1.0f, 0.30f, 0.7f)
+        pool(c, 0.0f, 0.68f, 0.75f)
+        pool(d, 0.95f, 0.92f, 0.8f)
     }
 }
 
@@ -249,10 +248,16 @@ fun Pop(
     val shape = Squircle(24.dp)
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
-    val sink by animateFloatAsState(if (pressed) 1f else 0f, spring(stiffness = 900f), label = "press")
-    var m = modifier.graphicsLayer { translationY = sink * 3.dp.toPx() }.clip(shape)
-    m = if (brush != null) m.background(brush) else m.background(color)
-    m = m.border(1.2.dp, glassRim(), shape)
+    val sc by animateFloatAsState(if (pressed) 0.975f else 1f, spring(dampingRatio = 0.7f, stiffness = 500f), label = "press")
+    var m = modifier.graphicsLayer {
+        scaleX = sc
+        scaleY = sc
+    }.clip(shape)
+    m = if (brush != null) m.background(brush, alpha = 0.82f) else m.background(color)
+    // light catching the top of the pane and a bright rim that fades towards the bottom
+    val shine = if (C.dark) 0.10f else 0.45f
+    m = m.background(Brush.verticalGradient(0f to Color.White.copy(alpha = shine), 0.35f to Color.Transparent))
+        .border(1.2.dp, glassRim(), shape)
     if (onClick != null) m = m.clickable(interactionSource = src, indication = null, onClick = onClick)
     Column(m.padding(18.dp), content = content)
 }

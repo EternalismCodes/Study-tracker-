@@ -41,7 +41,7 @@ The Insights tab shows, for today, 7 days or 30 days: total study time, breaks, 
 ## Modes
 
 - **Basic** (default): usage access + notification access. No Accessibility Service. PDF readers cannot be verified, so a setting decides whether their time counts.
-- **Advanced**: also enable the Accessibility Service to verify PDFs and web pages. Visible text is normally held in memory for seconds. When you rewind a study video, ask for help or stay long on a page, the screen is read and that text is saved on the phone; it is sent to your AI provider only if you set one up. Note that Google Play restricts apps using the Accessibility API, so keep this for sideloaded builds.
+- **Advanced**: also enable the Accessibility Service to verify PDFs and web pages. Visible text is held in memory for seconds, never saved. Note that Google Play restricts apps using the Accessibility API, so keep this for sideloaded builds.
 
 ## Permissions
 
@@ -61,7 +61,6 @@ The streak goes by calendar days, and study time resets at midnight:
 - **Dashboard:** today's minutes and the focus button are largest, then streak and revision, the week, and small totals.
 - **Appearance:** light, dark or follow the phone, in five colours. Settings are grouped.
 - **Frosted glass** look throughout.
-- **3D study island:** every chapter raises a patch of land; unrevised ones slowly sink. Models by Kay Lousberg (KayKit, CC0).
 - **Hard-part map:** parts of lectures you rewind are read from the screen and summarised.
 - **Stuck button:** appears briefly when you pause a lecture or linger on a page, and works out the doubt.
 - **Ghost race** against your best same weekday, and **XP bets** on your own promises.
