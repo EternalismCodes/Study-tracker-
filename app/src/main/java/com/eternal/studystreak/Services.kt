@@ -100,6 +100,7 @@ class TrackerService : Service() {
                     last = now
                     try {
                         Engine.tick(applicationContext, secs)
+                        Bets.settle()
                         if (now - lastNotifAt >= 60_000L) {
                             lastNotifAt = now
                             StudyWidget.refresh(applicationContext)
@@ -347,7 +348,10 @@ class StudyAccessibilityService : AccessibilityService() {
         handler.removeCallbacks(guardPoll)
         handler.postDelayed(guardPoll, 10_000)
         focusLock.start()
+        coach.start()
     }
+
+    private val coach by lazy { Coach(this, handler) { frontPkg() } }
 
     private val focusLock by lazy {
         FocusLock(
@@ -833,6 +837,7 @@ class StudyAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         focusLock.stop()
+        coach.stop()
         hidePill()
         hideBlock()
         super.onDestroy()

@@ -121,6 +121,8 @@ private fun RootContent() {
     val pager = rememberPagerState { TABS.size }
     val scope = rememberCoroutineScope()
     var sources by rememberSaveable { mutableStateOf(false) }
+    var island by rememberSaveable { mutableStateOf(false) }
+    var revisit by rememberSaveable { mutableStateOf(false) }
 
     PagedApp(TABS, pager) { page ->
         val tick by Store.changed.collectAsState()
@@ -136,7 +138,7 @@ private fun RootContent() {
                     if (Store.prefs.advanced && !Perms.accessibility(ctx)) m.add("Accessibility")
                     m
                 }
-                HomeScreen(tick, stats, Store.prefs.goalMin, live, missing) {
+                HomeScreen(tick, stats, Store.prefs.goalMin, live, missing, island || sources || revisit, { island = true }, { revisit = true }) {
                     scope.launch { pager.animateScrollToPage(TABS.lastIndex) }
                 }
             }
@@ -146,6 +148,15 @@ private fun RootContent() {
         }
     }
 
+    SubPage(island, onClose = { island = false }) {
+        val tick by Store.changed.collectAsState()
+        val stats = remember(tick) { computeStats(Store.db.allDaily(), Store.prefs.goalMin) }
+        IslandPage(tick, stats.streak) { island = false }
+    }
+    SubPage(revisit, onClose = { revisit = false }) {
+        val tick by Store.changed.collectAsState()
+        RevisitPage(tick) { revisit = false }
+    }
     SubPage(sources, onClose = { sources = false }) {
         val tick by Store.changed.collectAsState()
         SourcesScreen(tick) { sources = false }

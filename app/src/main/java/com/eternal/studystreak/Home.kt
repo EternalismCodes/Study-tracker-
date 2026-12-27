@@ -1,5 +1,6 @@
 package com.eternal.studystreak
 
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
@@ -81,7 +82,10 @@ private fun greeting(): String = when (LocalTime.now().hour) {
 }
 
 @Composable
-fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String>, onFix: () -> Unit) {
+fun HomeScreen(
+    tick: Long, s: Stats, goal: Int, live: Live, missing: List<String>,
+    islandCovered: Boolean, onIsland: () -> Unit, onRevisit: () -> Unit, onFix: () -> Unit
+) {
     val p = Store.prefs
     val day = remember(tick) { LocalDate.now().toString() }
     val ytUsed = remember(tick) { Store.db.usage(day, "yt") / 60 }
@@ -145,7 +149,18 @@ fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String
         }
 
         // 1. the biggest thing: today, and the button that moves it
-        item(key = "hero") { Hero(s, goal, onFix) }
+        item(key = "hero") { Hero(tick, s, goal, !islandCovered, onIsland, onFix) }
+        item(key = "revisit") {
+            val spots = remember(tick) { Revisit.spots().size }
+            val doubts = remember(tick) { Revisit.doubts().size }
+            if (spots + doubts > 0) {
+                Pop(Modifier.fillMaxWidth(), onClick = onRevisit) {
+                    Text("Revisit", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("$spots hard part${if (spots == 1) "" else "s"}  |  $doubts doubt${if (doubts == 1) "" else "s"}", fontSize = 13.sp)
+                }
+            }
+        }
+        item(key = "bet") { BetCard(tick) }
 
         items(asks.take(3), key = { it.id }) { q -> AskCard(q) }
 
@@ -208,7 +223,7 @@ fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String
 }
 
 @Composable
-private fun Hero(s: Stats, goal: Int, onFix: () -> Unit) {
+private fun Hero(tick: Long, s: Stats, goal: Int, shown: Boolean, onIsland: () -> Unit, onFix: () -> Unit) {
     val ctx = LocalContext.current
     val p = Store.prefs
     val prog by animateFloatAsState(
@@ -217,7 +232,17 @@ private fun Hero(s: Stats, goal: Int, onFix: () -> Unit) {
     val plan = focusChoice?.let { Focus.plan(it) } ?: Focus.plan()
     val ready = p.advanced && Perms.accessibility(ctx) && p.trackingOn
     Column(Modifier.fillMaxWidth().appear(0), horizontalAlignment = Alignment.CenterHorizontally) {
-        Island(s.streak, prog)
+        val lands = rememberLands(tick)
+        val scene = remember(lands, s.streak) { IslandScene.build(lands, s.streak) }
+        Island3D(scene, Modifier.fillMaxWidth().aspectRatio(1.05f), live = shown && !Focus.active()) { onIsland() }
+        val sinking = lands.count { it.sinking }
+        if (sinking > 0) {
+            TextButton(onClick = onIsland) {
+                Text("$sinking chapter${if (sinking == 1) " is" else "s are"} sinking. See which.", fontWeight = FontWeight.Bold)
+            }
+        }
+        GoalBar(prog)
+        Spacer(Modifier.height(8.dp))
         Title(if (s.streak == 1) "1 day streak" else "${s.streak} day streak", 34.sp)
         Text(
             when {
@@ -354,5 +379,13 @@ private fun LiveCard(live: Live) {
                 if (chap.isNotBlank()) Text("Chapter: $chap", fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
+    }
+}
+
+/** Today's goal as a slim bar under the island. */
+@Composable
+private fun GoalBar(progress: Float) {
+    Box(Modifier.fillMaxWidth(0.6f).height(8.dp).clip(Squircle(4.dp)).background(C.Muted.copy(alpha = 0.25f))) {
+        Box(Modifier.fillMaxWidth(progress).height(8.dp).background(C.Purple))
     }
 }

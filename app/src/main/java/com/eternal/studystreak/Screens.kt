@@ -1009,7 +1009,7 @@ fun SettingsScreen(resumes: Int, onSources: () -> Unit) {
                 SectionTitle(Icons.Rounded.Tune, "Detection mode")
                 SwitchRow(
                     "Advanced mode",
-                    "Reads the visible title of PDF viewers, browsers and the Google app (Accessibility Service). Needed for PDF checks and the distraction guard. Text stays on your phone and is never saved.",
+                    "Reads the visible title of PDF viewers, browsers and the Google app (Accessibility Service). Needed for PDF checks, the distraction guard, hard parts and the stuck button. When you rewind, pause or linger, the text on screen is read and saved on your phone. It goes to your AI provider only if you set one up.",
                     adv
                 ) {
                     adv = it

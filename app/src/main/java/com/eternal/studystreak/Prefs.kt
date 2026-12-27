@@ -182,6 +182,24 @@ class Prefs(c: Context) {
     var accent: Int
         get() = sp.getInt("accent", 0)
         set(v) = edit { putInt("accent", v) }
+    /** JSON lists kept for the hard-part map, the doubt button and the current XP bet. */
+    var hardSpots: String
+        get() = sp.getString("hardSpots", "[]") ?: "[]"
+        set(v) = edit { putString("hardSpots", v) }
+
+    var doubts: String
+        get() = sp.getString("doubts", "[]") ?: "[]"
+        set(v) = edit { putString("doubts", v) }
+
+    /** How long pages usually take you, per file. */
+    var dwell: String
+        get() = sp.getString("dwell", "{}") ?: "{}"
+        set(v) = edit { putString("dwell", v) }
+
+    var bet: String
+        get() = sp.getString("bet", "") ?: ""
+        set(v) = edit { putString("bet", v) }
+
     var focusNotes: String
         get() = sp.getString("focusNotes", "[]") ?: "[]"
         set(v) = edit { putString("focusNotes", v) }

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">StudyStreak</string>
-    <string name="accessibility_description">Optional advanced mode. Reads the visible title of PDF viewers and browsers so StudyStreak can tell study material from everything else. Text is classified on your phone and is never saved.</string>
+    <string name="accessibility_description">Optional advanced mode. Reads the visible title of PDF viewers and browsers so StudyStreak can tell study material from everything else. It also takes a picture of the screen when you rewind a study video, pause it or stay long on a PDF page, to read that part. Text from those moments is saved on your phone, and sent to your AI provider only if you set one up.</string>
 </resources>
