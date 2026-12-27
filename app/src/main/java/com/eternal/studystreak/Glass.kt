@@ -291,6 +291,8 @@ object Overlays {
         label.setPadding(g.dp(10), 0, 0, 0)
         label.maxWidth = c.resources.displayMetrics.widthPixels * 7 / 10
         val box = g.row(g.dot(), label)
+        // a bare view would otherwise stretch to fill the row
+        box.getChildAt(0).layoutParams = LinearLayout.LayoutParams(g.dp(8), g.dp(8))
         box.setPadding(g.dp(20), g.dp(14), g.dp(20), g.dp(14))
         box.background = g.pane(24)
         val lp = params(
