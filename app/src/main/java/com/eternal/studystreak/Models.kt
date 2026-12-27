@@ -20,7 +20,9 @@ data class Hit(
     val result: Result,
     val channel: String = "",
     /** Exact text that was classified; used to remember the user's answer. */
-    val learnText: String = title
+    val learnText: String = title,
+    /** Identity used so the same thing is never asked about twice. */
+    val about: String = Ask.about(kind, title)
 )
 
 data class Live(

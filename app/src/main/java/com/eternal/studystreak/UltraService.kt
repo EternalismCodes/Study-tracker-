@@ -144,7 +144,11 @@ class UltraService : Service() {
         if (bookSec > 0) book(bookSec)
         val reason = Ultra.endedBecause
         if (reason.isNotBlank()) {
-            Handler(mainLooper).post { Toast.makeText(this, "Ultra focus ended: $reason", Toast.LENGTH_LONG).show() }
+            Handler(mainLooper).post {
+                val host = Overlays.host
+                val message = "Ultra focus ended: $reason"
+                if (host != null) Overlays.say(host, message) else Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+            }
         }
         stopSelf()
     }

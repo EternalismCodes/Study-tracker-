@@ -8,28 +8,73 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.json.JSONObject
 import java.time.LocalDate
-import java.util.concurrent.ConcurrentHashMap
 
 /** Something the engine could not decide (even with AI, or with AI off), so the user is asked. */
-data class Question(val id: Int, val kind: String, val shown: String, val learn: String)
+data class Question(val id: Int, val kind: String, val shown: String, val learn: String, val about: String)
 
 object Ask {
     private const val CHANNEL = "ask"
     private const val MAX_PENDING = 8
-    private const val MIN_GAP_MS = 45_000L
+    private const val MIN_GAP_MS = 5 * 60_000L
+    private const val MAX_REMEMBERED = 500
+
+    /** Sites whose pages are about anything at all, so one answer must not cover the whole site. */
+    private val mixedSites = listOf(
+        "google.", "bing.com", "duckduckgo.com", "yahoo.", "youtube.com", "youtu.be", "reddit.com", "quora.com",
+        "medium.com", "wikipedia.org", "github.com", "facebook.com", "x.com", "instagram.com"
+    )
+    private val address = Regex("(?:https?://)?(?:www\\.|m\\.)?([a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.[a-z]{2,})(?:[/?#]\\S*)?")
+
+    /**
+     * What "the same thing" means. A web page's text changes as you scroll, so a page is known by its site
+     * (or, on mixed sites, its title); videos and files by their title.
+     */
+    fun about(kind: String, title: String, texts: List<String> = emptyList()): String {
+        if (kind == "Web") {
+            val host = (listOf(title) + texts.take(8)).firstNotNullOfOrNull { t ->
+                address.matchEntire(t.trim().lowercase())?.groupValues?.get(1)?.takeUnless { it.endsWith(".pdf") }
+            }
+            if (host != null && mixedSites.none { host.startsWith(it) || host.contains(".$it") }) return "site|$host"
+        }
+        return kind + "|" + Classifier.norm(title.replace(Regex("^\\(\\d+\\)\\s*"), "")).take(120)
+    }
+
+    private fun memory(): JSONObject = try {
+        JSONObject(Store.prefs.asked)
+    } catch (e: Exception) {
+        JSONObject()
+    }
+
+    /** What you answered for this before, if you did. */
+    fun remembered(about: String): Result? = when (memory().optString(about)) {
+        "STUDY" -> Result(Verdict.STUDY, "you", 97)
+        "NOT_STUDY" -> Result(Verdict.NOT_STUDY, "you", 3)
+        else -> null
+    }
+
+    /** [verdict] is "" while asked and unanswered. */
+    @Synchronized
+    fun note(about: String, verdict: String) {
+        val all = memory()
+        all.remove(about)
+        all.put(about, verdict)
+        while (all.length() > MAX_REMEMBERED) all.remove(all.keys().next())
+        Store.prefs.asked = all.toString()
+    }
 
     val pending = MutableStateFlow<List<Question>>(emptyList())
 
-    private val seen = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var lastNotify = 0L
 
-    /** Called by the engine when the verdict stayed UNKNOWN. Asks once per distinct item. */
+    /** Called by the engine when the verdict stayed UNKNOWN. Asks about one thing only once, ever. */
     fun maybe(ctx: Context, h: Hit) {
         if (h.result.verdict != Verdict.UNKNOWN) return
-        val key = h.kind + "|" + Classifier.norm(h.learnText).take(160)
-        if (key.length < 8 || !seen.add(key)) return
-        val q = Question(key.hashCode() and 0x7fffffff, h.kind, h.title, h.learnText)
+        val key = h.about
+        if (key.length < 8 || memory().has(key)) return
+        note(key, "")
+        val q = Question(key.hashCode() and 0x7fffffff, h.kind, h.title, h.learnText, key)
         pending.value = (pending.value + q).takeLast(MAX_PENDING)
         notify(ctx, q)
     }
@@ -51,6 +96,7 @@ object Ask {
                     .putExtra("kind", q.kind)
                     .putExtra("shown", q.shown)
                     .putExtra("learn", q.learn.take(1500))
+                    .putExtra("about", q.about)
                     .putExtra("study", study)
                 return PendingIntent.getBroadcast(
                     ctx, q.id * 2 + (if (study) 1 else 0), i,
@@ -81,6 +127,7 @@ object Ask {
         pending.value = pending.value.filter { it.id != q.id }
         if (q.kind == "PDF") PdfIndex.setVerdict(q.shown, study) else Classifier.learn(q.learn, study)
         val want = if (study) "STUDY" else "NOT_STUDY"
+        note(q.about, want)
         val db = Store.db
         for (day in listOf(LocalDate.now().toString(), LocalDate.now().minusDays(1).toString())) {
             for (r in db.logs(day)) {
@@ -108,7 +155,8 @@ class AskReceiver : BroadcastReceiver() {
             intent.getIntExtra("id", 0),
             intent.getStringExtra("kind") ?: return,
             intent.getStringExtra("shown") ?: return,
-            intent.getStringExtra("learn") ?: return
+            intent.getStringExtra("learn") ?: return,
+            intent.getStringExtra("about") ?: return
         )
         Ask.answer(context, q, intent.getBooleanExtra("study", false))
     }

@@ -11,9 +11,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.Color
-import android.graphics.PixelFormat
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaMetadata
 import android.media.session.MediaController
@@ -345,6 +342,7 @@ class StudyAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        Overlays.host = this
         handler.removeCallbacks(guardPoll)
         handler.postDelayed(guardPoll, 10_000)
         focusLock.start()
@@ -390,10 +388,12 @@ class StudyAccessibilityService : AccessibilityService() {
 
     private fun timeText(): String = "%d:%02d".format(pillLeft / 60, pillLeft % 60)
 
-    private fun accent(): Int = when {
-        pillLeft <= 60 -> 0xFFE3968B.toInt()
-        pillLeft <= 180 -> 0xFFFFA63D.toInt()
-        else -> 0xFF5E9E92.toInt()
+    private fun accent(): Int = Glass(this).let {
+        when {
+            pillLeft <= 60 -> it.coral
+            pillLeft <= 180 -> it.apricot
+            else -> it.accent
+        }
     }
 
     private fun updatePill() {
@@ -577,61 +577,39 @@ class StudyAccessibilityService : AccessibilityService() {
             updatePill()
             return
         }
+        val g = Glass(this)
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL
-        row.setPadding(dp(12), dp(6), dp(14), dp(6))
-        val bg = GradientDrawable()
-        bg.cornerRadius = dp(20).toFloat()
-        bg.setColor(0xE60E0A1F.toInt())
-        bg.setStroke(dp(1), 0x33FFFFFF)
-        row.background = bg
+        row.setPadding(dp(14), dp(8), dp(16), dp(8))
+        row.background = g.pane(22, 0.86f)
 
-        val dot = View(this)
-        val dotBg = GradientDrawable()
-        dotBg.shape = GradientDrawable.OVAL
-        dotBg.setColor(accent())
-        dot.background = dotBg
+        val dot = g.dot(accent())
         row.addView(dot, LinearLayout.LayoutParams(dp(8), dp(8)))
 
-        val lbl = TextView(this)
-        lbl.text = pillLabel
-        lbl.textSize = 12f
-        lbl.setTextColor(0xB3FFFFFF.toInt())
-        lbl.setPadding(dp(8), 0, dp(10), 0)
+        val lbl = g.text(pillLabel, 12f, g.muted)
+        lbl.setPadding(dp(9), 0, dp(10), 0)
         row.addView(lbl)
 
-        val time = TextView(this)
-        time.text = timeText()
-        time.textSize = 14f
-        time.setTextColor(Color.WHITE)
-        time.typeface = Typeface.DEFAULT_BOLD
+        val time = g.text(timeText(), 14f, bold = true)
         time.fontFeatureSettings = "tnum"
         row.addView(time)
 
-        val lp = WindowManager.LayoutParams(
+        val lp = Overlays.params(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+            statusBarHeight() + dp(6)
         )
-        lp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        lp.y = statusBarHeight() + dp(6)
-        row.alpha = 0f
-        row.translationY = -dp(12).toFloat()
-        try {
-            wm.addView(row, lp)
+        if (Overlays.show(this, row, lp, -14)) {
             pill = row
             pillTime = time
             pillDot = dot
-            row.animate().alpha(1f).translationY(0f).setDuration(220).start()
             handler.postDelayed(pillTick, 1000)
             handler.postDelayed(pillAutoHide, 6000)
-        } catch (e: Exception) {
-            pill = null
         }
     }
 
@@ -644,13 +622,7 @@ class StudyAccessibilityService : AccessibilityService() {
         pill = null
         pillTime = null
         pillDot = null
-        v.animate().alpha(0f).translationY(-dp(8).toFloat()).setDuration(160).withEndAction {
-            try {
-                wm.removeView(v)
-            } catch (e: Exception) {
-                // already gone
-            }
-        }.start()
+        Overlays.hide(this, v, -10)
     }
 
     /** Over the limit: pause the video, step back once, and tell the user. Never sends them home. */
@@ -728,106 +700,67 @@ class StudyAccessibilityService : AccessibilityService() {
 
     private val blockAutoHide = Runnable { hideBlock() }
 
-    private fun chip(text: String, filled: Boolean, onClick: () -> Unit): TextView {
-        val t = TextView(this)
-        t.text = text
-        t.textSize = 14f
-        t.typeface = Typeface.DEFAULT_BOLD
-        t.setTextColor(if (filled) Color.WHITE else 0xCCFFFFFF.toInt())
-        t.setPadding(dp(18), dp(10), dp(18), dp(10))
-        t.minHeight = dp(48)
-        t.minWidth = dp(56)
-        t.gravity = Gravity.CENTER
-        if (filled) {
-            val bg = GradientDrawable()
-            bg.cornerRadius = dp(20).toFloat()
-            bg.setColor(0xFF3F7D72.toInt())
-            t.background = bg
-        }
-        t.setOnClickListener { onClick() }
-        return t
-    }
-
     private fun showBlock(
         reason: String, heading: String, action: String?, dismissable: Boolean = true, onAction: () -> Unit
     ) {
         if (blockView != null) return
         hidePill()
-        val card = LinearLayout(this)
-        card.orientation = LinearLayout.VERTICAL
-        card.setPadding(dp(20), dp(18), dp(16), dp(12))
-        val bg = GradientDrawable()
-        bg.cornerRadius = dp(26).toFloat()
-        bg.setColor(0xF20F1C1A.toInt())
-        bg.setStroke(dp(1), 0x33FFFFFF)
-        card.background = bg
+        val g = Glass(this)
+        val card = g.column()
+        card.setPadding(dp(22), dp(20), dp(18), dp(14))
 
-        val head = LinearLayout(this)
-        head.orientation = LinearLayout.HORIZONTAL
-        head.gravity = Gravity.CENTER_VERTICAL
-        val dot = View(this)
-        val dotBg = GradientDrawable()
-        dotBg.shape = GradientDrawable.OVAL
-        dotBg.setColor(0xFFE3968B.toInt())
-        dot.background = dotBg
-        head.addView(dot, LinearLayout.LayoutParams(dp(10), dp(10)))
-        val title = TextView(this)
-        title.text = heading
-        title.textSize = 17f
-        title.setTextColor(Color.WHITE)
-        title.typeface = Typeface.DEFAULT_BOLD
-        title.setPadding(dp(10), 0, 0, 0)
-        head.addView(title)
+        val title = g.text(heading, 19f, bold = true)
+        title.setPadding(dp(11), 0, 0, 0)
+        val head = g.row(g.dot(g.coral), title)
+        (head.getChildAt(0).layoutParams as LinearLayout.LayoutParams).apply {
+            width = dp(11)
+            height = dp(11)
+        }
+        card.addView(head)
 
-        val msg = TextView(this)
-        msg.text = reason
-        msg.textSize = 14f
-        msg.setLineSpacing(0f, 1.15f)
-        msg.setTextColor(0xCCFFFFFF.toInt())
-        msg.setPadding(0, dp(8), dp(4), dp(10))
+        val msg = g.text(reason, 14f, g.muted)
+        msg.setPadding(0, dp(10), dp(4), dp(14))
+        card.addView(msg)
 
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.END or Gravity.CENTER_VERTICAL
-        if (dismissable) row.addView(chip("OK", false) { hideBlock() })
-        row.addView(chip("Close it", action == null) { closeIt() })
-        if (action != null) row.addView(chip(action, true) { hideBlock(); onAction() })
-
-        card.addView(head)
-        card.addView(msg)
+        fun add(label: String, primary: Boolean, onClick: () -> Unit) {
+            val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            lp.marginStart = dp(8)
+            row.addView(g.button(label, primary, onClick = onClick), lp)
+        }
+        if (dismissable) add("OK", false) { hideBlock() }
+        add("Close it", action == null) { closeIt() }
+        if (action != null) add(action, true) { hideBlock(); onAction() }
         card.addView(row)
 
-        val lp = WindowManager.LayoutParams(
+        val drainLp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(3))
+        drainLp.topMargin = dp(12)
+        card.addView(g.drain(10_000, g.coral), drainLp)
+
+        val lp = Overlays.params(
             (resources.displayMetrics.widthPixels * 0.92f).toInt(),
             WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_DIM_BEHIND,
+            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+            dp(88)
         )
-        lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-        lp.y = dp(88)
-        card.alpha = 0f
-        card.translationY = dp(24).toFloat()
-        try {
-            wm.addView(card, lp)
+        lp.dimAmount = 0.2f
+        val blurred = Overlays.blur(this, lp)
+        card.background = g.pane(30, if (blurred) 0.74f else 0.95f, g.coral)
+        if (Overlays.show(this, card, lp, 44)) {
             blockView = card
-            card.animate().alpha(1f).translationY(0f).setDuration(240).start()
+            g.stagger(card)
             handler.postDelayed(blockAutoHide, 10_000)
-        } catch (e: Exception) {
-            blockView = null
         }
     }
 
     private fun hideBlock() {
         handler.removeCallbacks(blockAutoHide)
-        blockView?.let {
-            try {
-                wm.removeView(it)
-            } catch (e: Exception) {
-                // already gone
-            }
-        }
+        val v = blockView ?: return
         blockView = null
+        Overlays.hide(this, v, 30)
     }
 
     override fun onInterrupt() {

@@ -216,7 +216,7 @@ fun AskCard(q: Question) {
                 onClick = { Ask.answer(ctx, q, false) },
                 colors = ButtonDefaults.buttonColors(containerColor = C.Ink, contentColor = C.Cream)
             ) { Text("Not study") }
-            TextButton(onClick = { Ask.dismiss(q) }) { Text("Later", color = C.Ink) }
+            TextButton(onClick = { Ask.dismiss(q) }) { Text("Skip", color = C.Ink) }
         }
     }
 }
@@ -363,6 +363,7 @@ fun ActivityScreen(tick: Long) {
                 TextButton(onClick = {
                     Store.db.correct(r.id, "STUDY", Store.prefs.goalMin)
                     Classifier.learn(r.title, true)
+                    Ask.note(Ask.about(r.kind, r.title), "STUDY")
                     if (r.kind == "PDF") PdfIndex.setVerdict(r.title, true)
                     Store.bump()
                     picked = null
@@ -372,6 +373,7 @@ fun ActivityScreen(tick: Long) {
                 TextButton(onClick = {
                     Store.db.correct(r.id, "NOT_STUDY", Store.prefs.goalMin)
                     Classifier.learn(r.title, false)
+                    Ask.note(Ask.about(r.kind, r.title), "NOT_STUDY")
                     if (r.kind == "PDF") PdfIndex.setVerdict(r.title, false)
                     Store.bump()
                     picked = null
@@ -974,7 +976,7 @@ fun SettingsScreen(resumes: Int, onSources: () -> Unit) {
                     Text("Pause everything", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
                     Text(
                         if (paused) "Paused until ${clockTime(p.pausedUntil)}. It resumes by itself."
-                        else "Stops tracking, screen reading and overlays for up to 2 hours." +
+                        else "Stops tracking, screen reading and overlays for up to 2 hours. Costs 1 XP a minute." +
                             if (Focus.active()) " Quits your focus session and costs ${Focus.quitCost()} XP." else "",
                         fontSize = 11.sp
                     )
@@ -989,9 +991,19 @@ fun SettingsScreen(resumes: Int, onSources: () -> Unit) {
                     onDismissRequest = { choosingPause = false },
                     title = { Text("Pause for how long?") },
                     text = {
+                        val have = Xp.balance()
                         Column {
+                            Text(
+                                "You have $have XP. Resume early and the unused minutes come back." +
+                                    if (Focus.active()) " Includes ${Focus.quitCost()} XP for quitting focus." else "",
+                                fontSize = 12.sp, color = C.Muted
+                            )
                             listOf(15 to "15 minutes", 30 to "30 minutes", 60 to "1 hour", 120 to "2 hours").forEach { (min, label) ->
-                                TextButton(onClick = { choosingPause = false; Pause.start(ctx, min) }) { Text(label) }
+                                val price = Pause.needed(min)
+                                TextButton(
+                                    enabled = price <= have,
+                                    onClick = { choosingPause = false; Pause.start(ctx, min) }
+                                ) { Text("$label  \u00b7  $price XP") }
                             }
                         }
                     },

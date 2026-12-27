@@ -16,7 +16,7 @@ import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.TextView
-import android.widget.Toast
+import android.widget.LinearLayout
 import kotlinx.coroutines.launch
 
 /**
@@ -31,7 +31,7 @@ class FocusLock(
     private val viewerUi: () -> Boolean,
     private val closeShorts: (String) -> Unit
 ) {
-    private var overlay: TextView? = null
+    private var overlay: View? = null
     private val ultra = UltraOverlay(service)
     private var lastHome = 0L
     private var lastShortsClose = 0L
@@ -261,26 +261,32 @@ class FocusLock(
     }
 
     private fun fullScreenAlert(xp: Int) {
-        val wm = service.getSystemService(WindowManager::class.java)
         MediaControl.pause(null)
-        val t = TextView(service)
-        t.text = "Eyes back on your study\n\n-$xp XP"
-        t.textSize = 30f
-        t.typeface = Typeface.DEFAULT_BOLD
-        t.gravity = Gravity.CENTER
-        t.setTextColor(Color.WHITE)
-        t.setBackgroundColor(0xF7A4544A.toInt())
-        val lp = WindowManager.LayoutParams(
+        val g = Glass(service)
+        val box = g.column()
+        box.gravity = Gravity.CENTER
+        box.setPadding(g.dp(28), g.dp(28), g.dp(28), g.dp(28))
+        val card = g.column()
+        card.gravity = Gravity.CENTER_HORIZONTAL
+        card.setPadding(g.dp(26), g.dp(30), g.dp(26), g.dp(30))
+        card.background = g.pane(32, 0.80f, g.coral)
+        card.addView(g.dot(g.coral), LinearLayout.LayoutParams(g.dp(16), g.dp(16)))
+        val head = g.text("Eyes back on your study", 24f, bold = true)
+        head.gravity = Gravity.CENTER
+        head.setPadding(0, g.dp(18), 0, g.dp(4))
+        card.addView(head)
+        card.addView(g.text("-$xp XP", 56f, g.coral, bold = true).apply { gravity = Gravity.CENTER })
+        val drainLp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, g.dp(3))
+        drainLp.topMargin = g.dp(20)
+        card.addView(g.drain(5000, g.coral), drainLp)
+        box.addView(card, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        val lp = Overlays.params(
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
         )
-        try {
-            wm.addView(t, lp)
-        } catch (e: Exception) {
-            return
-        }
+        box.background = g.sheet(Overlays.blur(service, lp, 30), g.coral)
+        if (!Overlays.show(service, box, lp, 0)) return
+        g.stagger(card)
         val sound = try {
             RingtoneManager.getRingtone(service, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))?.apply {
                 audioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
@@ -291,56 +297,45 @@ class FocusLock(
         }
         handler.postDelayed({
             sound?.stop()
-            try {
-                wm.removeView(t)
-            } catch (e: Exception) {
-                // already gone
-            }
+            Overlays.hide(service, box, 0)
         }, 5000L)
     }
 
-    private fun toast(message: String) = Toast.makeText(service, message, Toast.LENGTH_LONG).show()
+    private fun toast(message: String) = Overlays.say(service, message)
+
+    private var chipText: TextView? = null
 
     private fun show(text: String) {
-        overlay?.let {
-            it.text = text
+        if (overlay != null) {
+            chipText?.text = text
             return
         }
-        val d = service.resources.displayMetrics.density
-        val t = TextView(service)
-        t.text = text
-        t.textSize = 15f
-        t.typeface = Typeface.DEFAULT_BOLD
-        t.setTextColor(Color.WHITE)
-        t.setPadding((18 * d).toInt(), (9 * d).toInt(), (18 * d).toInt(), (9 * d).toInt())
-        val bg = GradientDrawable()
-        bg.cornerRadius = 24 * d
-        bg.setColor(0xEE0F1C1A.toInt())
-        bg.setStroke((1 * d).toInt(), 0xFF5E9E92.toInt())
-        t.background = bg
-        val lp = WindowManager.LayoutParams(
+        val g = Glass(service)
+        val t = g.text(text, 15f, bold = true)
+        t.fontFeatureSettings = "tnum"
+        t.setPadding(g.dp(9), 0, 0, 0)
+        val box = g.row(g.dot(), t)
+        (box.getChildAt(0).layoutParams as LinearLayout.LayoutParams).apply {
+            width = g.dp(8)
+            height = g.dp(8)
+        }
+        box.setPadding(g.dp(18), g.dp(10), g.dp(18), g.dp(10))
+        box.background = g.pane(24, 0.86f)
+        val lp = Overlays.params(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
-            PixelFormat.TRANSLUCENT
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL, g.dp(44)
         )
-        lp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        lp.y = (44 * d).toInt()
-        try {
-            service.getSystemService(WindowManager::class.java).addView(t, lp)
-            overlay = t
-        } catch (e: Exception) {
-            overlay = null
+        if (Overlays.show(service, box, lp, -14)) {
+            overlay = box
+            chipText = t
         }
     }
 
     private fun hide() {
         val v: View = overlay ?: return
         overlay = null
-        try {
-            service.getSystemService(WindowManager::class.java).removeView(v)
-        } catch (e: Exception) {
-            // already gone
-        }
+        chipText = null
+        Overlays.hide(service, v, -10)
     }
 }

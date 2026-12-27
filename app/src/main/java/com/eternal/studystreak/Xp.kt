@@ -40,6 +40,12 @@ object Xp {
     }
 
     @Synchronized
+    fun refund(xp: Int) {
+        val p = Store.prefs
+        p.xpSpent = (p.xpSpent - xp).coerceAtLeast(0)
+    }
+
+    @Synchronized
     fun penalty(xp: Int) {
         val p = Store.prefs
         p.xpSpent = p.xpSpent + minOf(xp, balance())

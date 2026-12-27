@@ -26,6 +26,16 @@ class Prefs(c: Context) {
         get() = sp.getLong("pausedUntil", 0L)
         set(v) = edit { putLong("pausedUntil", v) }
 
+    /** Things already asked about, with your answers (JSON). */
+    var asked: String
+        get() = sp.getString("asked", "{}") ?: "{}"
+        set(v) = edit { putString("asked", v) }
+
+    /** XP taken for the running pause, so an early resume can return the unused part. */
+    var pausePaid: Int
+        get() = sp.getInt("pausePaid", 0)
+        set(v) = edit { putInt("pausePaid", v) }
+
     /** False only while a pause is running. A clock moved backwards cannot stretch it past the maximum. */
     val trackingOn: Boolean
         get() {
@@ -371,6 +381,6 @@ class Prefs(c: Context) {
     companion object {
         /** Never exported: secrets and things tied to this install. */
         const val MAX_PAUSE_MIN = 120
-        private val BACKUP_SKIP = setOf("apiKey", "pdfFolder", "guardPausedUntil", "trackingOn", "pausedUntil", "backupFolder", "lastBackup")
+        private val BACKUP_SKIP = setOf("apiKey", "pdfFolder", "guardPausedUntil", "trackingOn", "pausedUntil", "pausePaid", "backupFolder", "lastBackup")
     }
 }

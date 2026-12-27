@@ -124,7 +124,7 @@ fun HomeScreen(tick: Long, s: Stats, goal: Int, live: Live, missing: List<String
                 val ctx = LocalContext.current
                 Pop(Modifier.fillMaxWidth().appear(0), color = C.Lilac) {
                     Title("Paused until ${clockTime(p.pausedUntil)}", 18.sp)
-                    Text("Nothing is tracked, read or shown. It resumes by itself.", fontSize = 13.sp, color = C.Muted)
+                    Text("Nothing is tracked, read or shown. It resumes by itself. Resume early to get unused XP back.", fontSize = 13.sp, color = C.Muted)
                     Spacer(Modifier.height(8.dp))
                     Button(onClick = { Pause.resume(ctx) }) { Text("Resume now") }
                 }

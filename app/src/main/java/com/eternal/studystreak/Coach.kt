@@ -3,9 +3,6 @@ package com.eternal.studystreak
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.PixelFormat
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.media.MediaMetadata
 import android.media.session.PlaybackState
 import android.os.Build
@@ -31,7 +28,8 @@ import kotlin.math.abs
 /**
  * The quiet helper that runs inside the accessibility service.
  *  - Notices when you go back over part of a lecture and reads that part off the screen.
- *  - Offers help for a few seconds when you pause a lecture or stay on a page longer than usual.
+ *  - Offers help for a few seconds when you pause a lecture or stay on a page longer than usual; you mark
+ *    the part or type the question, and the answer comes up over what you were reading.
  *  - Now and then shows how you are doing against your best same weekday.
  * Nothing it shows stays on screen.
  */
@@ -40,12 +38,12 @@ class Coach(
     private val handler: Handler,
     private val frontPkg: () -> String?
 ) {
-    private val wm get() = service.getSystemService(WindowManager::class.java)
     private val recognizer by lazy { TextRecognition.getClient(DevanagariTextRecognizerOptions.Builder().build()) }
 
     private var pill: View? = null
     private var panel: View? = null
     private var panelText: TextView? = null
+    private var sheet: StuckSheet? = null
 
     private val verdicts = ConcurrentHashMap<String, Boolean>()
 
@@ -98,6 +96,7 @@ class Coach(
         handler.removeCallbacks(tick)
         removePill()
         closePanel()
+        sheet?.close()
     }
 
     private fun step() {
@@ -107,8 +106,12 @@ class Coach(
             removePill()
             finishCapture()
             thumb = null
+            sheet?.close()
+            closePanel()
             return
         }
+        // our own cards would end up in the pictures
+        if (sheet != null || panel != null) return
         val front = frontPkg()
         watchLecture(front)
         watchPage(front)
@@ -281,8 +284,8 @@ class Coach(
 
     // ---- the screen ----------------------------------------------------------
 
-    private fun shoot(done: (Bitmap) -> Unit) {
-        if (Build.VERSION.SDK_INT < 30) return
+    private fun shoot(failed: () -> Unit = {}, done: (Bitmap) -> Unit) {
+        if (Build.VERSION.SDK_INT < 30) return failed()
         try {
             service.takeScreenshot(Display.DEFAULT_DISPLAY, service.mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
                 override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
@@ -293,23 +296,26 @@ class Coach(
                         buffer.close()
                     }
                     blocked = false
-                    if (copy != null) done(copy)
+                    if (copy != null) done(copy) else failed()
                 }
 
-                override fun onFailure(errorCode: Int) {}
+                override fun onFailure(errorCode: Int) = failed()
             })
         } catch (e: Exception) {
             // the screenshot permission is only picked up after the service is switched off and on
             blocked = true
+            failed()
         }
     }
 
     private fun readScreen(done: (String, Bitmap) -> Unit) {
-        shoot { bitmap ->
-            recognizer.process(InputImage.fromBitmap(bitmap, 0))
-                .addOnSuccessListener { done(it.text, bitmap) }
-                .addOnFailureListener { done("", bitmap) }
-        }
+        shoot { bitmap -> ocr(bitmap) { done(it, bitmap) } }
+    }
+
+    private fun ocr(bitmap: Bitmap, done: (String) -> Unit) {
+        recognizer.process(InputImage.fromBitmap(bitmap, 0))
+            .addOnSuccessListener { done(it.text) }
+            .addOnFailureListener { done("") }
     }
 
     // ---- doubts --------------------------------------------------------------
@@ -317,55 +323,70 @@ class Coach(
     private fun offer(name: String, where: String): Boolean {
         val now = SystemClock.elapsedRealtime()
         // at most one offer every few minutes, and never over another card
-        if (now - lastOffer < 4 * 60_000L || panel != null) return false
+        if (now - lastOffer < 4 * 60_000L || panel != null || sheet != null) return false
         lastOffer = now
         show("Stuck? Tap for help", touchable = true, ms = 10_000L) { askAbout(name, where) }
         return true
     }
 
+    /** Freeze the screen first, so the picture has none of our cards in it, then ask where the trouble is. */
     private fun askAbout(name: String, where: String) {
         removePill()
+        val front = frontPkg()
+        val visible = front?.let { WindowState.allTexts(it).joinToString("\n") }.orEmpty()
         // give the pill a moment to leave the picture
         handler.postDelayed({
-            openPanel("Reading what's on your screen...")
-            val front = frontPkg()
-            val visible = front?.let { WindowState.allTexts(it).joinToString("\n") }.orEmpty()
-            val id = System.currentTimeMillis()
-            fun solve(text: String, image: String) {
-                val d = Doubt(id, name, where, text.take(3000), "", "", "solving", image)
-                say("Working it out...\nThe spot is saved, so you can close this.")
-                Store.scope.launch {
-                    val done = Revisit.solve(d)
-                    handler.post { say(done.answer) }
-                }
+            var opened = false
+            fun open(shot: Bitmap?) {
+                if (opened) return
+                opened = true
+                openSheet(name, where, visible, shot)
             }
-            if (Build.VERSION.SDK_INT < 30) {
-                solve(visible, "")
-            } else {
-                // hide our card while the picture is taken
-                panel?.visibility = View.INVISIBLE
-                var taken = false
-                handler.postDelayed({
-                    readScreen { text, bitmap ->
-                        taken = true
-                        panel?.visibility = View.VISIBLE
-                        solve(text.ifBlank { visible }, save(bitmap, id))
-                    }
-                }, 250L)
-                handler.postDelayed({
-                    if (!taken) {
-                        panel?.visibility = View.VISIBLE
-                        solve(visible, "")
-                    }
-                }, 2500L)
-            }
+            shoot(failed = { open(null) }) { open(it) }
+            handler.postDelayed({ open(null) }, 2500L)
         }, 350L)
     }
 
-    private fun save(b: Bitmap, id: Long): String = try {
+    private fun openSheet(name: String, where: String, visible: String, shot: Bitmap?) {
+        if (!Store.prefs.trackingOn) return
+        closePanel()
+        val s = StuckSheet(service, shot, onAsk = { marked, question ->
+            answer(name, where, visible, shot, marked, question)
+        }, onClose = { sheet = null })
+        if (s.open()) sheet = s
+    }
+
+    private fun answer(name: String, where: String, visible: String, shot: Bitmap?, marked: Bitmap?, question: String) {
+        openPanel("Reading the part you marked...") { openSheet(name, where, visible, shot) }
+        val mine = panelText
+        val id = System.currentTimeMillis()
+        fun solve(part: String, page: String) {
+            if (marked != null && part.isBlank() && question.isBlank()) {
+                // the answer engine reads text only, so a bare diagram needs words
+                say("I couldn't read any text in that box. Tap Ask again and type a few words about it.", mine)
+                return
+            }
+            val rest = page.ifBlank { visible }
+            val screen = if (part.isBlank()) rest else
+                "THE PART THE STUDENT IS STUCK ON:\n${part.take(1600)}\n\nREST OF THE PAGE, FOR CONTEXT:\n$rest"
+            val image = (marked ?: shot)?.let { save(it, id, if (marked == null) 2 else 1) }.orEmpty()
+            val d = Doubt(id, name, where, screen.take(3000), question, "", "solving", image)
+            say("Working it out...\nIt's saved under Revisit, so you can close this.", mine)
+            Store.scope.launch {
+                val done = Revisit.solve(d)
+                handler.post { reveal(done.answer, mine) }
+            }
+        }
+        fun page(part: String) {
+            if (shot == null) solve(part, "") else ocr(shot) { solve(part, it) }
+        }
+        if (marked == null) page("") else ocr(marked) { page(it) }
+    }
+
+    private fun save(b: Bitmap, id: Long, shrinkBy: Int): String = try {
         val dir = File(service.filesDir, "doubts").apply { mkdirs() }
         val f = File(dir, "$id.jpg")
-        val half = Bitmap.createScaledBitmap(b, b.width / 2, b.height / 2, true)
+        val half = Bitmap.createScaledBitmap(b, maxOf(1, b.width / shrinkBy), maxOf(1, b.height / shrinkBy), true)
         f.outputStream().use { half.compress(Bitmap.CompressFormat.JPEG, 80, it) }
         f.absolutePath
     } catch (e: Exception) {
@@ -376,7 +397,7 @@ class Coach(
 
     private fun ghost() {
         val now = SystemClock.elapsedRealtime()
-        if (now - lastGhost < 10 * 60_000L || pill != null || panel != null) return
+        if (now - lastGhost < 10 * 60_000L || pill != null || panel != null || sheet != null) return
         if (Engine.live.value.status != "studying") return
         lastGhost = now
         Store.scope.launch {
@@ -387,43 +408,38 @@ class Coach(
 
     // ---- overlays ------------------------------------------------------------
 
-    private fun dp(v: Int) = (v * service.resources.displayMetrics.density).toInt()
-
     private var offerShown = false
     private var pillToken = 0
 
     private fun show(text: String, touchable: Boolean, ms: Long, onTap: () -> Unit) {
         removePill()
-        val v = TextView(service).apply {
-            this.text = text
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(18), dp(12), dp(18), dp(12))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(26).toFloat()
-                setColor(Color.argb(232, 24, 30, 34))
-                setStroke(dp(1), Color.argb(90, 255, 255, 255))
-            }
-            if (touchable) setOnClickListener { onTap() }
+        val g = Glass(service)
+        val label = g.text(text, 14f, bold = true)
+        label.setPadding(g.dp(11), 0, 0, 0)
+        label.maxWidth = service.resources.displayMetrics.widthPixels * 7 / 10
+        val line = g.row(g.dot(if (touchable) g.accent else g.apricot), label)
+        (line.getChildAt(0).layoutParams as LinearLayout.LayoutParams).apply {
+            width = g.dp(9)
+            height = g.dp(9)
+        }
+        val v = g.column()
+        v.setPadding(g.dp(20), g.dp(15), g.dp(20), g.dp(if (touchable) 9 else 15))
+        v.background = g.pane(26)
+        v.addView(line)
+        if (touchable) {
+            val drain = g.drain(ms)
+            val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, g.dp(3))
+            lp.topMargin = g.dp(9)
+            v.addView(drain, lp)
+            v.setOnClickListener { onTap() }
         }
         var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         if (!touchable) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, flags, PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = dp(64)
-        }
-        try {
-            wm.addView(v, params)
-        } catch (e: Exception) {
-            return
-        }
-        v.alpha = 0f
-        v.translationY = dp(12).toFloat()
-        v.animate().alpha(1f).translationY(0f).setDuration(220).start()
+        val params = Overlays.params(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, flags,
+            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, g.dp(64)
+        )
+        if (!Overlays.show(service, v, params, 18)) return
         pill = v
         offerShown = touchable
         val token = ++pillToken
@@ -434,77 +450,69 @@ class Coach(
         val v = pill ?: return
         if (onlyOffer && !offerShown) return
         pill = null
-        try {
-            wm.removeView(v)
-        } catch (e: Exception) {
-            // already gone
-        }
+        Overlays.hide(service, v, 12)
     }
 
-    private fun openPanel(first: String) {
+    private fun openPanel(first: String, again: () -> Unit) {
         closePanel()
-        val body = TextView(service).apply {
-            text = first
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            setLineSpacing(0f, 1.15f)
-        }
-        val close = TextView(service).apply {
-            text = "Close"
-            setTextColor(Color.rgb(150, 220, 200))
-            textSize = 15f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.END
-            setPadding(dp(12), dp(12), dp(4), dp(4))
-            setOnClickListener { closePanel() }
-        }
+        val g = Glass(service)
+        val body = g.text(first, 15f)
         val scroll = object : ScrollView(service) {
             override fun onMeasure(w: Int, h: Int) =
-                super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(dp(300), View.MeasureSpec.AT_MOST))
+                super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(g.dp(300), View.MeasureSpec.AT_MOST))
         }.apply { addView(body) }
-        val box = LinearLayout(service).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(16), dp(18), dp(10))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(24).toFloat()
-                setColor(Color.argb(244, 20, 26, 30))
-                setStroke(dp(1), Color.argb(80, 255, 255, 255))
-            }
+        val title = g.text("Your doubt", 12f, g.muted, bold = true)
+        title.setPadding(g.dp(9), 0, 0, 0)
+        val head = g.row(g.dot(), title)
+        (head.getChildAt(0).layoutParams as LinearLayout.LayoutParams).apply {
+            width = g.dp(8)
+            height = g.dp(8)
+        }
+        head.setPadding(g.dp(2), 0, 0, g.dp(10))
+        val askAgain = g.button("Ask again", false) {
+            closePanel()
+            again()
+        }
+        val close = g.button("Close", true) { closePanel() }
+        val buttons = g.row(askAgain, close)
+        buttons.gravity = Gravity.END
+        buttons.setPadding(0, g.dp(12), 0, 0)
+        (close.layoutParams as LinearLayout.LayoutParams).marginStart = g.dp(8)
+        val box = g.column().apply {
+            setPadding(g.dp(18), g.dp(16), g.dp(18), g.dp(14))
+            background = g.pane(28, 0.93f)
+            addView(head)
             addView(scroll)
-            addView(close)
+            addView(buttons, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.BOTTOM
-            horizontalMargin = 0.03f
-            width = service.resources.displayMetrics.widthPixels * 94 / 100
-            y = dp(24)
-        }
-        try {
-            wm.addView(box, params)
-            panel = box
-            panelText = body
-        } catch (e: Exception) {
-            panel = null
-        }
+        val params = Overlays.params(
+            service.resources.displayMetrics.widthPixels * 94 / 100, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, g.dp(24)
+        )
+        if (!Overlays.show(service, box, params, 40)) return
+        panel = box
+        panelText = body
+        g.stagger(box)
     }
 
-    private fun say(text: String) {
-        panelText?.text = text
+    /** [into] stops a slow reply from writing over a newer question. */
+    private fun say(text: String, into: TextView?) {
+        if (into != null && into === panelText) into.text = text
+    }
+
+    private fun reveal(text: String, into: TextView?) {
+        if (into == null || into !== panelText) return
+        say(text, into)
+        into.alpha = 0f
+        into.translationY = 18f
+        into.animate().alpha(1f).translationY(0f).setStartDelay(0).setDuration(320).start()
     }
 
     private fun closePanel() {
         val v = panel ?: return
         panel = null
         panelText = null
-        try {
-            wm.removeView(v)
-        } catch (e: Exception) {
-            // already gone
-        }
+        Overlays.hide(service, v, 30)
     }
 
     companion object {

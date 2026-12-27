@@ -208,7 +208,8 @@ object Engine {
         val m = MediaState.playingVideo()
         if (m != null) {
             val shown = if (m.artist.isBlank()) m.title else "${m.title} · ${m.artist}"
-            val r = Classifier.classify("${m.title} ${m.artist}", channel = m.artist)
+            var r = Classifier.classify("${m.title} ${m.artist}", channel = m.artist)
+            if (r.verdict == Verdict.UNKNOWN) r = Ask.remembered(Ask.about("YouTube", shown)) ?: r
             val h = Hit("YouTube", m.pkg, shown, r, channel = m.artist, learnText = "${m.title} ${m.artist}".trim().take(300))
             Ask.maybe(ctx, h)
             if (counts(r, p)) study = h else other = h
@@ -231,6 +232,7 @@ object Engine {
                     var r = known ?: Classifier.classify(w.first + " " + w.second, deep = true)
                     if (r.verdict == Verdict.STUDY) studyPdfs[w.first] = r
                     else if (r.verdict == Verdict.UNKNOWN) r = studyPdfs[w.first] ?: r
+                    if (r.verdict == Verdict.UNKNOWN) r = Ask.remembered(Ask.about("PDF", w.first.take(90))) ?: r
                     val h = Hit("PDF", fgEff, w.first.take(90), r)
                     if (r.verdict != Verdict.NOT_STUDY) {
                         Chapters.notePdf(w.first, WindowState.allTexts(fgEff).joinToString(" "))
@@ -261,8 +263,13 @@ object Engine {
             } else if (p.advanced && fgEff in Known.webApps) {
                 val w = WindowState.recent(fgEff)
                 if (w != null) {
-                    val r = Classifier.classify(w.first + " " + w.second)
-                    val h = Hit("Web", fgEff, w.first.take(90), r, learnText = (w.first + " " + w.second).trim().take(300))
+                    var r = Classifier.classify(w.first + " " + w.second)
+                    val about = Ask.about("Web", w.first.take(90), WindowState.allTexts(fgEff))
+                    if (r.verdict == Verdict.UNKNOWN) r = Ask.remembered(about) ?: r
+                    val h = Hit(
+                        "Web", fgEff, w.first.take(90), r,
+                        learnText = (w.first + " " + w.second).trim().take(300), about = about
+                    )
                     Ask.maybe(ctx, h)
                     if (counts(r, p)) study = h else if (r.verdict == Verdict.NOT_STUDY && other == null) other = h
                 }
