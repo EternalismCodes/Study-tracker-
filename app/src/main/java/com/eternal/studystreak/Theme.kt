@@ -51,7 +51,6 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -94,17 +93,8 @@ object C {
     var mode by mutableIntStateOf(-1)
     var accent by mutableIntStateOf(-1)
 
-    /** Experimental: see-through cards over a softly coloured backdrop. */
-    var glass by mutableStateOf(false)
-
-    fun frost(on: Boolean) {
-        glass = on
-        Store.prefs.glass = on
-    }
-
     fun load() {
         if (mode < 0) {
-            glass = Store.prefs.glass
             mode = Store.prefs.themeMode
             accent = Store.prefs.accent.coerceIn(0, PALETTES.lastIndex)
         }
@@ -132,8 +122,8 @@ object C {
     val Cream get() = pick(theme.page, theme.pageDark)
     /** Always opaque: dialogs and menus must stay readable over anything. */
     val Solid get() = pick(theme.card, theme.cardDark)
-    val Card get() = if (glass) Color.White.copy(alpha = if (dark) 0.07f else 0.46f) else Solid
-    private fun tint(light: Long, night: Long) = pick(light, night).let { if (glass) it.copy(alpha = 0.6f) else it }
+    val Card get() = Color.White.copy(alpha = if (dark) 0.07f else 0.46f)
+    private fun tint(light: Long, night: Long) = pick(light, night).copy(alpha = 0.6f)
     val Line get() = pick(0x12000000, 0x17FFFFFF)
 
     val Yellow get() = tint(0xFFF5ECD9, 0xFF2C291F)   // sand tint
@@ -196,7 +186,7 @@ fun StudyTheme(content: @Composable () -> Unit) {
             primary = C.Purple, onPrimary = C.OnAccent, secondary = C.Pink, onSecondary = C.OnAccent,
             secondaryContainer = C.Soft, onSecondaryContainer = C.Ink, tertiary = C.Mint,
             background = C.Cream, onBackground = C.Ink, surface = C.Solid, onSurface = C.Ink,
-            surfaceVariant = if (C.glass) C.Solid else C.Soft, onSurfaceVariant = C.Muted, outline = C.Muted,
+            surfaceVariant = C.Solid, onSurfaceVariant = C.Muted, outline = C.Muted,
             surfaceContainer = C.Solid, surfaceContainerHigh = C.Solid, surfaceContainerHighest = C.Solid
         ),
         typography = base.copy(
@@ -229,10 +219,17 @@ fun Backdrop(modifier: Modifier = Modifier) {
     val page = C.Cream
     val glow = C.Purple
     val dark = C.dark
+    val warm = C.Orange
+    val cool = C.Blue
     Canvas(modifier) {
         drawRect(page)
         val at = Offset(size.width / 2, size.height * 0.18f)
         drawCircle(Brush.radialGradient(listOf(glow.copy(alpha = 0.28f), Color.Transparent), at, size.width), size.width, at)
+        val strength = if (dark) 0.16f else 0.24f
+        val left = Offset(0f, size.height * 0.58f)
+        drawCircle(Brush.radialGradient(listOf(warm.copy(alpha = strength), Color.Transparent), left, size.width * 0.9f), size.width * 0.9f, left)
+        val right = Offset(size.width, size.height * 0.86f)
+        drawCircle(Brush.radialGradient(listOf(cool.copy(alpha = strength), Color.Transparent), right, size.width * 0.9f), size.width * 0.9f, right)
         if (dark) for (i in 0 until 70) drawCircle(
             Color.White.copy(alpha = 0.15f + (i % 5) * 0.1f), 1f + i % 3,
             Offset(size.width * ((i * 0.618034f) % 1f), size.height * ((i * 0.754877f) % 1f))
@@ -253,11 +250,9 @@ fun Pop(
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
     val sink by animateFloatAsState(if (pressed) 1f else 0f, spring(stiffness = 900f), label = "press")
-    val lip = lerp(C.Solid, if (C.dark) Color.Black else C.Purple, if (C.dark) 0.55f else 0.28f)
-    var m = modifier.graphicsLayer { translationY = sink * 4.dp.toPx() }
-        .clip(shape).background(lip).padding(bottom = 5.dp).clip(shape).background(C.Solid)
+    var m = modifier.graphicsLayer { translationY = sink * 3.dp.toPx() }.clip(shape)
     m = if (brush != null) m.background(brush) else m.background(color)
-    m = m.border(1.dp, Color.White.copy(alpha = if (C.dark) 0.10f else 0.7f), shape)
+    m = m.border(1.2.dp, glassRim(), shape)
     if (onClick != null) m = m.clickable(interactionSource = src, indication = null, onClick = onClick)
     Column(m.padding(18.dp), content = content)
 }

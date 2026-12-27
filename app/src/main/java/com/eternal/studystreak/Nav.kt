@@ -101,10 +101,7 @@ private fun FloatingBar(tabs: List<Tab>, pager: PagerState, onSelect: (Int) -> U
     Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
         BoxWithConstraints(
             Modifier.fillMaxWidth().clip(Squircle(28.dp)).background(C.Card)
-                .then(
-                    if (C.glass) Modifier.border(1.2.dp, glassRim(), Squircle(28.dp))
-                    else Modifier.border(1.dp, C.Line, Squircle(28.dp))
-                ).padding(6.dp)
+                .border(1.2.dp, glassRim(), Squircle(28.dp)).padding(6.dp)
         ) {
             val cell = maxWidth / tabs.size
             Box(

@@ -240,7 +240,18 @@ fun ActivityScreen(tick: Long) {
     var selecting by remember { mutableStateOf(false) }
     var selected by remember(day) { mutableStateOf(setOf<Long>()) }
     val hidden by PendingDelete.ids.collectAsState()
-    val rows = all.filter { it.id !in hidden }
+    var filter by rememberSaveable { mutableIntStateOf(0) }
+    var query by rememberSaveable { mutableStateOf("") }
+    // commas separate keywords; an entry matching any one of them is shown
+    val words = query.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    val present = all.filter { it.id !in hidden }
+    val rows = present.filter { r ->
+        (filter == 0 || r.study == (filter == 1)) &&
+            (words.isEmpty() || words.any { r.title.contains(it, ignoreCase = true) })
+    }
+    val filtering = filter != 0 || words.isNotEmpty()
+    // entries filtered out of sight must never be deleted by accident
+    LaunchedEffect(filter, query) { selected = emptySet() }
 
     val slide = slideFor(offset)
 
@@ -254,6 +265,20 @@ fun ActivityScreen(tick: Long) {
             Spacer(Modifier.height(10.dp))
             Segmented(listOf("Today", "Yesterday", "2 days ago"), offset) { offset = it }
             Spacer(Modifier.height(8.dp))
+            Segmented(listOf("All", "Study", "Not study"), filter) { filter = it }
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
+                singleLine = true, shape = Squircle(18.dp),
+                placeholder = { Text("Keywords, separated by commas") },
+                trailingIcon = if (query.isEmpty()) null else ({ TextButton(onClick = { query = "" }) { Text("Clear") } })
+            )
+            if (filtering && rows.isNotEmpty()) {
+                Text(
+                    "${rows.size} of ${present.size} entries  |  ${rows.sumOf { it.seconds } / 60} min",
+                    fontSize = 12.sp, fontWeight = FontWeight.Bold
+                )
+            }
             Text(
                 if (selecting) "Tap entries to select them." else "Tap an entry if the app got it wrong. It learns from your corrections.",
                 fontSize = 12.sp
@@ -287,8 +312,12 @@ fun ActivityScreen(tick: Long) {
         if (rows.isEmpty()) {
             item {
                 Pop(Modifier.fillMaxWidth().appear(0), color = C.Soft) {
-                    Text("Nothing here yet", fontWeight = FontWeight.ExtraBold)
-                    Text("Play a lecture, open a PDF or a study app and it will show up.")
+                    val noMatch = filtering && present.isNotEmpty()
+                    Text(if (noMatch) "No matches" else "Nothing here yet", fontWeight = FontWeight.ExtraBold)
+                    Text(
+                        if (noMatch) "Try another filter or keyword."
+                        else "Play a lecture, open a PDF or a study app and it will show up."
+                    )
                 }
             }
         }

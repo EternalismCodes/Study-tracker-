@@ -60,7 +60,8 @@ The streak goes by calendar days, and study time resets at midnight:
 
 - **Dashboard:** today's minutes and the focus button are largest, then streak and revision, the week, and small totals.
 - **Appearance:** light, dark or follow the phone, in five colours. Settings are grouped.
-- **Frosted glass** look (experimental switch under Appearance).
+- **Frosted glass** look throughout.
+- **Activity filters:** all, study or not study, plus keyword search.
 - **Chapter matching:** Match with AI reports progress and errors; anything left over can be filed by hand in Insights.
 - **Evening reminder** when the goal is not met, and **revision reminders** 1, 7 and 30 days after you study a chapter.
 - **Home screen widget** with today's minutes and streak.
