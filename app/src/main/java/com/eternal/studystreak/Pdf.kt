@@ -145,6 +145,22 @@ object PdfIndex {
         return null
     }
 
+    /**
+     * Whether a focus session may close the PDF titled [title]. Only the document itself can condemn it:
+     * never a chapter name or one you said was study, and never words that are merely elsewhere on screen.
+     */
+    suspend fun mayClose(ctx: Context, title: String): Boolean {
+        if (Chapters.namesChapter(title)) return false
+        if (Ask.remembered(Ask.about("PDF", title.take(90)))?.verdict == Verdict.STUDY) return false
+        val saved = lookup(ctx, title)
+        if (saved?.tier == "you") return saved.verdict == Verdict.NOT_STUDY
+        // without a file name we cannot tell what we are looking at
+        if (!title.contains(".pdf", ignoreCase = true) && saved == null) return false
+        if (saved != null) return saved.verdict == Verdict.NOT_STUDY
+        val name = Classifier.classify(title.trim().replace(extRegex, ""), deep = true)
+        return name.verdict == Verdict.NOT_STUDY && name.score <= 25
+    }
+
     /** Every PDF on shared storage. Only possible with "All files access". */
     private fun storageFiles(): List<Pair<String, Uri>> {
         val out = ArrayList<Pair<String, Uri>>()

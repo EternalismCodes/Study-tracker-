@@ -228,7 +228,11 @@ object Engine {
                 val w = WindowState.recent(fgEff) ?: PdfSeen.title(fgEff)?.let { it to "" }
                 if (p.advanced && w != null) {
                     PdfSeen.touch(fgEff)
-                    val known = PdfIndex.lookupAny(ctx, WindowState.allTexts(fgEff) + w.first)
+                    // the open file's own name first; other names on screen only if that says nothing
+                    var known = PdfIndex.lookup(ctx, w.first) ?: PdfIndex.lookupAny(ctx, WindowState.allTexts(fgEff))
+                    if (known?.tier != "you" && Chapters.namesChapter(w.first)) {
+                        known = Result(Verdict.STUDY, "NCERT chapter", 95)
+                    }
                     var r = known ?: Classifier.classify(w.first + " " + w.second, deep = true)
                     if (r.verdict == Verdict.STUDY) studyPdfs[w.first] = r
                     else if (r.verdict == Verdict.UNKNOWN) r = studyPdfs[w.first] ?: r

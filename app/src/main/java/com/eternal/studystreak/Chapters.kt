@@ -140,6 +140,13 @@ object Chapters {
         return tag to best.conf
     }
 
+    /** True when a title plainly names an NCERT chapter, of your class or (word for word) of any class. */
+    fun namesChapter(title: String): Boolean {
+        val label = title.trim().replace(pdfExt, "").replace('_', ' ').replace('-', ' ')
+        if (scoreAll(label, Store.prefs.myClass).any { it.conf >= 70 }) return true
+        return scoreAll(label, 0).any { it.conf >= 90 }
+    }
+
     // ---------------------------------------------------------------- AI
 
     private class Job(val key: String, val text: String, val cls: Int)

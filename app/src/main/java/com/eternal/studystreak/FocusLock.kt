@@ -32,6 +32,7 @@ class FocusLock(
     private val closeShorts: (String) -> Unit
 ) {
     private var overlay: View? = null
+    private val system by lazy { SystemApps(service) }
     private val ultra = UltraOverlay(service)
     private var lastHome = 0L
     private var lastShortsClose = 0L
@@ -114,11 +115,14 @@ class FocusLock(
         val awake = service.getSystemService(PowerManager::class.java).isInteractive
         val pkg = if (awake) frontPkg() else null
         val p0 = pkg
+        // the "Open with" sheet and file pickers are on the way to your PDF
+        val passing = p0 != null && (p0 in freePause || p0 in system.pickers)
         val allowed = p0 != null && (p0 in Known.youtube || p0 in p.studyApps || p0 in p.pdfViewers ||
-            p0 in Known.pdfViewers || p0 in fileApps || (p0 in Known.mixedViewers && (PdfSeen.recent(p0) || viewerUi())))
+            p0 in Known.pdfViewers || p0 in fileApps ||
+            ((p0 in Known.mixedViewers || p0 in system.pdfApps) && (PdfSeen.recent(p0) || viewerUi())))
         val kind = when {
             !awake -> Beat.IDLE
-            p0 == null || p0 in freePause -> Beat.HOLD
+            p0 == null || passing -> Beat.HOLD
             allowed -> Beat.RUN
             else -> Beat.IDLE // StudyStreak, the home screen, settings or a closed app
         }
@@ -131,7 +135,7 @@ class FocusLock(
         if (bonus != null) openReward()
         val state = Focus.state()
         Focus.setStudying(state?.work == true && kind == Beat.RUN)
-        if (state == null || !state.work || !awake || pkg == null || pkg in freePause) {
+        if (state == null || !state.work || !awake || pkg == null || passing) {
             hide()
             return state != null
         }
@@ -143,8 +147,13 @@ class FocusLock(
         // file apps like Drive are always reachable (you pick there); chat and mail apps only while a PDF is up
         val pdfUp = PdfSeen.recent(pkg) || viewerUi()
         val reader = pkg in p.pdfViewers || pkg in Known.pdfViewers || pkg in fileApps ||
-            (pkg in Known.mixedViewers && pdfUp)
+            pkg in system.pdfApps || (pkg in Known.mixedViewers && pdfUp)
         if (!youtube && !reader && pkg !in p.studyApps) {
+            // the phone's own tools stay open; the clock does not count them as study
+            if (system.harmless(pkg)) {
+                show("Focus paused. Open what you are studying.")
+                return true
+            }
             hide()
             goHome("Focus session: only your study apps are open now.")
             return true
@@ -223,10 +232,8 @@ class FocusLock(
         val now = SystemClock.elapsedRealtime()
         if (now - (pdfCheckedAt[key] ?: 0L) > 5000L) {
             pdfCheckedAt[key] = now
-            val texts = WindowState.allTexts(pkg) + w.first
             Store.scope.launch {
-                val r = PdfIndex.lookupAny(service, texts) ?: Classifier.classify(w.first + " " + w.second, deep = true)
-                pdfVerdicts[key] = r.verdict
+                pdfVerdicts[key] = if (PdfIndex.mayClose(service, w.first)) Verdict.NOT_STUDY else Verdict.UNKNOWN
             }
         }
         return pdfVerdicts[key] == Verdict.NOT_STUDY
